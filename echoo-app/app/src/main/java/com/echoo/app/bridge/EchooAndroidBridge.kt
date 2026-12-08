@@ -14,11 +14,16 @@ import android.webkit.WebView
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.content.ContextCompat
 import com.echoo.app.api.AntigravityCloudCodeService
+import com.echoo.app.api.ContentPartDto
 import com.echoo.app.api.FishAudioTtsService
+import com.echoo.app.api.FunctionResponseDto
 import com.echoo.app.api.HttpStatusException
-import com.echoo.app.api.SimpleChatTurn
+import com.echoo.app.api.PartDto
+import com.echoo.app.api.StreamTurnResult
+import com.echoo.app.api.UsageMetadataDto
 import com.echoo.app.auth.AntigravityAuthStore
 import com.echoo.app.auth.GoogleOAuthManager
+import com.echoo.app.nativefeatures.AgentToolExecutor
 import com.echoo.app.nativefeatures.AndroidSystemHelper
 import com.echoo.app.nativefeatures.LocalShellRunner
 import com.echoo.app.nativefeatures.NativeVoiceController
@@ -33,6 +38,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import okhttp3.Call
 import org.json.JSONArray
 import org.json.JSONObject
@@ -56,6 +63,7 @@ class EchooAndroidBridge(
     private val cloudCode = AntigravityCloudCodeService()
     private val fishAudio = FishAudioTtsService(appContext)
     private val shellRunner = LocalShellRunner(appContext)
+    private val toolExecutor = AgentToolExecutor(appContext, shellRunner)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val tokenMutex = Mutex()
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -65,6 +73,7 @@ class EchooAndroidBridge(
     }
 
     private val activeCalls = ConcurrentHashMap<String, Call>()
+    private val cancelledRequests = ConcurrentHashMap.newKeySet<String>()
 
     @Volatile
     private var pendingPkceVerifier: String? = null
@@ -112,7 +121,14 @@ class EchooAndroidBridge(
     }
 
     @JavascriptInterface
-    fun getCachedModelsJson(): String = authStore.cachedModelsJson
+    fun getCachedModelsJson(): String {
+        val cached = authStore.cachedModelsJson
+        if (cached.isNotBlank() && !cached.contains("\"schemaVersion\":2")) {
+            authStore.cachedModelsJson = ""
+            return ""
+        }
+        return cached
+    }
 
     @JavascriptInterface
     fun setSelectedModel(modelId: String) {
@@ -368,6 +384,14 @@ class EchooAndroidBridge(
         }
 
         modelsRes.onSuccess { payload ->
+            val currentSel = authStore.selectedModelId
+            if (currentSel.isBlank() || payload.models.none { it.id == currentSel }) {
+                val fallbackId = payload.defaultModelId.ifBlank { payload.models.firstOrNull()?.id.orEmpty() }
+                if (fallbackId.isNotBlank()) {
+                    authStore.selectedModelId = fallbackId
+                    pushAuthState()
+                }
+            }
             val encoded = json.encodeToString(payload)
             authStore.cachedModelsJson = encoded
             emitToJs("onModelsUpdated", encoded)
@@ -377,7 +401,7 @@ class EchooAndroidBridge(
         }
     }
 
-    // ---------------- Antigravity Chat Streaming ----------------
+    // ---------------- Antigravity Chat Streaming & Agent Loop ----------------
 
     @JavascriptInterface
     fun startChatStream(payloadJson: String) {
@@ -392,15 +416,21 @@ class EchooAndroidBridge(
             val sessionId = req.optString("sessionId").ifBlank { UUID.randomUUID().toString() }
             val modelId = req.optString("modelId")
             val deepThink = req.optBoolean("deepThink", false)
+            val enableToolsReq = req.optBoolean("enableTools", true)
             val systemPrompt = req.optString("systemPrompt").takeIf { it.isNotBlank() }
 
+            req.optJSONArray("projectFiles")?.let { filesArr ->
+                toolExecutor.hydrateProjectFiles(filesArr)
+            }
+
             val historyArr = req.optJSONArray("messages") ?: JSONArray()
-            val history = buildList {
-                for (i in 0 until historyArr.length()) {
-                    val item = historyArr.optJSONObject(i) ?: continue
-                    val role = item.optString("role", "user")
-                    val text = item.optString("text", "")
-                    if (text.isNotBlank()) add(SimpleChatTurn(role, text))
+            val contents = mutableListOf<ContentPartDto>()
+            for (i in 0 until historyArr.length()) {
+                val item = historyArr.optJSONObject(i) ?: continue
+                val role = if (item.optString("role", "user") == "user") "user" else "model"
+                val text = item.optString("text", "").trim()
+                if (text.isNotEmpty()) {
+                    contents.add(ContentPartDto(role = role, parts = listOf(PartDto(text = text))))
                 }
             }
 
@@ -416,47 +446,174 @@ class EchooAndroidBridge(
             }
 
             authStore.selectedModelId = modelId
+            cancelledRequests.remove(requestId)
 
-            cloudCode.streamGenerateContent(
-                token = token,
-                projectId = authStore.projectId,
-                modelId = modelId,
-                sessionId = sessionId,
-                history = history,
-                deepThinking = deepThink,
-                customSystemPrompt = systemPrompt,
-                onCallCreated = { call -> activeCalls[requestId] = call },
-                onThoughtChunk = { thought ->
-                    emitStreamEvent(requestId, "thought", JSONObject().put("text", thought))
-                },
-                onTextChunk = { text ->
-                    emitStreamEvent(requestId, "text", JSONObject().put("text", text))
-                },
-                onCompleted = { usage, durationMs ->
-                    activeCalls.remove(requestId)
-                    val data = JSONObject().put("durationMs", durationMs)
-                    if (usage != null) {
-                        data.put("promptTokens", usage.promptTokenCount ?: 0)
-                        data.put("outputTokens", usage.candidatesTokenCount ?: 0)
-                        data.put("cachedTokens", usage.cachedContentTokenCount ?: usage.cacheReadInputTokens ?: 0)
-                        data.put("totalTokens", usage.totalTokenCount ?: 0)
+            val loopStartMs = System.currentTimeMillis()
+            var useTools = enableToolsReq
+            val maxTurns = if (useTools) 8 else 1
+            var latestUsage: UsageMetadataDto? = null
+            var retriedWithoutTools = false
+            var turn = 0
+
+            while (turn < maxTurns) {
+                if (cancelledRequests.remove(requestId)) {
+                    emitStreamEvent(requestId, "done", JSONObject().put("durationMs", System.currentTimeMillis() - loopStartMs).put("cancelled", true))
+                    return@launch
+                }
+
+                val currentToken = getValidAccessToken(forceRefresh = false) ?: token
+                var turnResult: StreamTurnResult? = null
+                var turnError: Pair<Int?, String>? = null
+
+                cloudCode.streamGenerateTurn(
+                    token = currentToken,
+                    projectId = authStore.projectId,
+                    modelId = modelId,
+                    sessionId = sessionId,
+                    contents = contents.toList(),
+                    deepThinking = deepThink,
+                    customSystemPrompt = systemPrompt,
+                    toolDeclarations = if (useTools) toolExecutor.functionDeclarations() else null,
+                    onCallCreated = { call ->
+                        activeCalls[requestId] = call
+                        if (cancelledRequests.contains(requestId)) {
+                            call.cancel()
+                        }
+                    },
+                    onThoughtChunk = { thought ->
+                        emitStreamEvent(requestId, "thought", JSONObject().put("text", thought))
+                    },
+                    onTextChunk = { text ->
+                        emitStreamEvent(requestId, "text", JSONObject().put("text", text))
+                    },
+                    onCompleted = { result ->
+                        turnResult = result
+                    },
+                    refreshTokenOn401 = {
+                        runBlocking { getValidAccessToken(forceRefresh = true) }
+                    },
+                    onError = { code, message ->
+                        turnError = code to message
+                    }
+                )
+                activeCalls.remove(requestId)
+
+                if (cancelledRequests.remove(requestId)) {
+                    emitStreamEvent(requestId, "done", JSONObject().put("durationMs", System.currentTimeMillis() - loopStartMs).put("cancelled", true))
+                    return@launch
+                }
+
+                val err = turnError
+                if (err != null) {
+                    val errLower = err.second.lowercase()
+                    val canFallbackNoTools = !retriedWithoutTools && turn == 0 && useTools && err.first == 400 &&
+                        (errLower.contains("tool") || errLower.contains("function"))
+                    if (canFallbackNoTools) {
+                        retriedWithoutTools = true
+                        useTools = false
+                        continue
+                    }
+                    val msg = err.first?.let { "HTTP $it: ${err.second}" } ?: err.second
+                    emitStreamEvent(requestId, "error", JSONObject().put("message", msg).put("code", err.first ?: 0))
+                    return@launch
+                }
+
+                val outcome = turnResult
+                if (outcome == null) {
+                    emitStreamEvent(requestId, "error", JSONObject().put("message", "Empty model turn outcome"))
+                    return@launch
+                }
+
+                if (outcome.usage != null) {
+                    latestUsage = outcome.usage
+                }
+
+                if (!useTools || outcome.functionCallParts.isEmpty() || turn >= maxTurns - 1) {
+                    if (useTools && outcome.functionCallParts.isNotEmpty() && turn >= maxTurns - 1) {
+                        emitStreamEvent(requestId, "text", JSONObject().put("text", "\n\n*(Reached max agent tool steps cleanly.)*"))
+                    }
+                    val data = JSONObject().put("durationMs", System.currentTimeMillis() - loopStartMs)
+                    val u = latestUsage
+                    if (u != null) {
+                        data.put("promptTokens", u.promptTokenCount ?: 0)
+                        data.put("outputTokens", u.candidatesTokenCount ?: 0)
+                        data.put("cachedTokens", u.cachedContentTokenCount ?: u.cacheReadInputTokens ?: 0)
+                        data.put("totalTokens", u.totalTokenCount ?: 0)
                     }
                     emitStreamEvent(requestId, "done", data)
-                },
-                refreshTokenOn401 = {
-                    runBlocking { getValidAccessToken(forceRefresh = true) }
-                },
-                onError = { code, message ->
-                    activeCalls.remove(requestId)
-                    val msg = if (code != null) "HTTP $code: $message" else message
-                    emitStreamEvent(requestId, "error", JSONObject().put("message", msg).put("code", code ?: 0))
+                    return@launch
                 }
-            )
+
+                val modelTurnParts = buildList {
+                    if (outcome.assistantText.isNotEmpty()) {
+                        add(PartDto(text = outcome.assistantText))
+                    }
+                    addAll(outcome.functionCallParts)
+                }
+                contents.add(ContentPartDto(role = "model", parts = modelTurnParts))
+
+                val responseParts = mutableListOf<PartDto>()
+                for ((idx, fcPart) in outcome.functionCallParts.withIndex()) {
+                    if (cancelledRequests.remove(requestId)) {
+                        emitStreamEvent(requestId, "done", JSONObject().put("durationMs", System.currentTimeMillis() - loopStartMs).put("cancelled", true))
+                        return@launch
+                    }
+                    val fc = fcPart.functionCall ?: continue
+                    val toolId = "${requestId}_t${turn}_${idx}"
+                    val (previewType, previewVerb, previewTarget) = toolExecutor.previewMeta(fc.name, fc.args)
+
+                    emitStreamEvent(
+                        requestId,
+                        "tool",
+                        JSONObject()
+                            .put("id", toolId)
+                            .put("name", fc.name)
+                            .put("toolType", previewType)
+                            .put("verb", previewVerb)
+                            .put("target", previewTarget)
+                            .put("status", "running")
+                    )
+
+                    val execRes = toolExecutor.execute(sessionId, fc.name, fc.args)
+                    val doneToolJson = JSONObject()
+                        .put("id", toolId)
+                        .put("name", fc.name)
+                        .put("toolType", execRes.toolType)
+                        .put("verb", execRes.verb)
+                        .put("target", execRes.target)
+                        .put("status", if (execRes.ok) "done" else "error")
+                        .put("durationMs", execRes.durationMs)
+                        .put("output", execRes.output)
+                    execRes.fileOp?.let { doneToolJson.put("fileOp", it) }
+                    emitStreamEvent(requestId, "tool", doneToolJson)
+
+                    responseParts.add(
+                        PartDto(
+                            functionResponse = FunctionResponseDto(
+                                id = fc.id,
+                                name = fc.name,
+                                response = buildJsonObject {
+                                    put("ok", JsonPrimitive(execRes.ok))
+                                    put("output", JsonPrimitive(execRes.output))
+                                }
+                            )
+                        )
+                    )
+                }
+
+                if (responseParts.isEmpty()) {
+                    emitStreamEvent(requestId, "done", JSONObject().put("durationMs", System.currentTimeMillis() - loopStartMs))
+                    return@launch
+                }
+                contents.add(ContentPartDto(role = "user", parts = responseParts))
+                turn++
+            }
         }
     }
 
     @JavascriptInterface
     fun stopChatStream(requestId: String) {
+        cancelledRequests.add(requestId)
         activeCalls.remove(requestId)?.cancel()
     }
 

@@ -4,10 +4,13 @@ import android.os.Build
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNames
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -19,14 +22,15 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import kotlin.math.min
 
 @Serializable
 data class CloudCodeRequest(
@@ -43,58 +47,163 @@ data class CloudCodeInnerRequest(
     val sessionId: String,
     val contents: List<ContentPartDto>,
     val systemInstruction: SystemInstructionDto? = null,
-    val generationConfig: JsonObject? = null
+    val generationConfig: JsonObject? = null,
+    val tools: List<ToolDeclarationWrapperDto>? = null,
+    val toolConfig: JsonObject? = null
+)
+
+@Serializable
+data class ToolDeclarationWrapperDto(
+    val functionDeclarations: JsonArray
 )
 
 @Serializable
 data class SystemInstructionDto(
     val role: String = "user",
-    val parts: List<TextPartDto>
+    val parts: List<PartDto>
 )
 
 @Serializable
 data class ContentPartDto(
     val role: String,
-    val parts: List<TextPartDto>
+    val parts: List<PartDto>
 )
 
 @Serializable
-data class TextPartDto(
+data class PartDto(
     val text: String? = null,
     val thought: Boolean? = null,
-    val thoughtSignature: String? = null
+    val thoughtSignature: String? = null,
+    val functionCall: FunctionCallDto? = null,
+    val functionResponse: FunctionResponseDto? = null
+)
+
+@Serializable
+data class FunctionCallDto(
+    val id: String? = null,
+    val name: String,
+    val args: JsonObject? = null
+)
+
+@Serializable
+data class FunctionResponseDto(
+    val id: String? = null,
+    val name: String,
+    val response: JsonObject
 )
 
 @Serializable
 data class LoadCodeAssistResponse(
-    val cloudaicompanionProject: JsonElement? = null,
     val currentTier: TierDto? = null,
     val paidTier: TierDto? = null,
-    val allowedTiers: List<TierDto>? = null
+    val cloudaicompanionProject: JsonElement? = null
 )
 
 @Serializable
 data class TierDto(
     val id: String? = null,
-    val name: String? = null,
-    val isDefault: Boolean? = null
+    val name: String? = null
 )
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class FetchAvailableModelsResponse(
-    val models: Map<String, ModelDetailDto> = emptyMap()
+    val models: Map<String, ModelDetailDto> = emptyMap(),
+    @JsonNames("deprecatedModelIds", "deprecated_model_ids")
+    val deprecatedModelIds: Map<String, JsonElement>? = null,
+    @JsonNames("defaultAgentModelId", "default_agent_model_id")
+    val defaultAgentModelId: String? = null,
+    @JsonNames("agentModelSorts", "agent_model_sorts")
+    val agentModelSorts: List<ModelSortDto>? = null,
+    @JsonNames("battleModeModelSorts", "battle_mode_model_sorts")
+    val battleModeModelSorts: List<ModelSortDto>? = null
 )
 
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+data class ModelSortDto(
+    @JsonNames("displayName", "display_name")
+    val displayName: String? = null,
+    val groups: List<ModelGroupDto> = emptyList()
+)
+
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+data class ModelGroupDto(
+    @JsonNames("modelIds", "model_ids")
+    val modelIds: List<String> = emptyList()
+)
+
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class ModelDetailDto(
+    @JsonNames("displayName", "display_name")
     val displayName: String? = null,
+    val model: String? = null,
+    val recommended: Boolean? = null,
+    @JsonNames("isInternal", "is_internal")
+    val isInternal: Boolean? = null,
+    val disabled: Boolean? = null,
+    @JsonNames("supportsThinking", "supports_thinking")
+    val supportsThinking: Boolean? = null,
+    @JsonNames("modelProvider", "model_provider")
+    val modelProvider: String? = null,
+    @JsonNames("tagTitle", "tag_title")
+    val tagTitle: String? = null,
+    @JsonNames("quotaInfo", "quota_info")
     val quotaInfo: QuotaInfoDto? = null
 )
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class QuotaInfoDto(
+    @JsonNames("remainingFraction", "remaining_fraction")
     val remainingFraction: Float? = null,
+    @JsonNames("resetTime", "reset_time")
     val resetTime: String? = null
+)
+
+@Serializable
+data class QuotaSummaryResponse(
+    val groups: List<QuotaGroupSummaryDto> = emptyList()
+)
+
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+data class QuotaGroupSummaryDto(
+    @JsonNames("groupId", "group_id")
+    val groupId: String = "",
+    val buckets: List<QuotaBucketDto> = emptyList()
+)
+
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+data class QuotaBucketDto(
+    @JsonNames("bucketId", "bucket_id")
+    val bucketId: String? = null,
+    val window: String? = null,
+    @JsonNames("remainingFraction", "remaining_fraction")
+    val remainingFraction: Float? = null,
+    @JsonNames("resetTime", "reset_time")
+    val resetTime: String? = null
+)
+
+@Serializable
+data class QuotaBucketItem(
+    val window: String,
+    val remainingPercent: Int,
+    val remainingFraction: Float,
+    val resetTime: String? = null,
+    val resetCountdown: String = ""
+)
+
+@Serializable
+data class QuotaGroupItem(
+    val groupId: String,
+    val label: String,
+    val fiveHour: QuotaBucketItem? = null,
+    val weekly: QuotaBucketItem? = null,
+    val remainingPercent: Int? = null
 )
 
 @Serializable
@@ -125,7 +234,7 @@ data class CandidateDto(
 @Serializable
 data class ContentDto(
     val role: String? = null,
-    val parts: List<TextPartDto>? = null
+    val parts: List<PartDto>? = null
 )
 
 @Serializable
@@ -148,12 +257,17 @@ data class AntigravityModelItem(
     val remainingPercent: Int? = null,
     val remainingFraction: Float? = null,
     val resetTime: String? = null,
-    val resetCountdown: String = ""
+    val resetCountdown: String = "",
+    val quotaGroupId: String? = null,
+    val tagTitle: String? = null
 )
 
 @Serializable
 data class ModelsPayload(
+    val schemaVersion: Int = 2,
     val models: List<AntigravityModelItem>,
+    val defaultModelId: String = "",
+    val quotaGroups: List<QuotaGroupItem> = emptyList(),
     val fetchedAtMs: Long
 )
 
@@ -161,6 +275,13 @@ data class ModelsPayload(
 data class SimpleChatTurn(
     val role: String,
     val text: String
+)
+
+data class StreamTurnResult(
+    val assistantText: String,
+    val functionCallParts: List<PartDto>,
+    val usage: UsageMetadataDto?,
+    val durationMs: Long
 )
 
 class HttpStatusException(val code: Int, override val message: String) : Exception(message)
@@ -180,15 +301,28 @@ class AntigravityCloudCodeService(
         const val ENDPOINT_PROD = "https://cloudcode-pa.googleapis.com"
         const val ENDPOINT_DAILY = "https://daily-cloudcode-pa.googleapis.com"
         const val DEFAULT_PROJECT_ID = "rising-fact-p41fc"
+        const val ANTIGRAVITY_VERSION = "2.39.0"
 
-        val USER_AGENT = "antigravity/1.11.5 android/${Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64"}"
-        const val SYSTEM_INSTRUCTION =
-            "You are Echoo powered by Antigravity, an intelligent AI assistant. Respond clearly in well-structured Markdown with clean code blocks when writing code."
+        private val CLIENT_ARCH: String =
+            if (Build.SUPPORTED_ABIS.any { it.contains("x86_64", ignoreCase = true) }) "amd64" else "arm64"
+
+        val USER_AGENT = "antigravity/$ANTIGRAVITY_VERSION linux/$CLIENT_ARCH"
+
+        const val AGENT_SYSTEM_INSTRUCTION =
+            "You are Echoo powered by Antigravity, an autonomous coding and engineering AI agent running inside the user's Android workspace.\n" +
+            "You have real workspace tools: list_files, read_file, write_file, edit_file, search_files, run_shell, and fetch_url.\n" +
+            "When a request asks to inspect, build, edit, run, or verify files/commands in the project or workspace, proactively call tools rather than guessing. For simple conversational questions or conceptual explanations, answer directly without unnecessary tool calls.\n" +
+            "Respond clearly in well-structured Markdown with clean code blocks when writing code."
+
+        const val CHAT_SYSTEM_INSTRUCTION =
+            "You are Echoo powered by Antigravity, an intelligent AI assistant. Respond clearly and helpfully."
     }
 
+    @OptIn(ExperimentalSerializationApi::class)
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
+        explicitNulls = false
     }
 
     private fun getBaseHeaders(token: String, modelId: String = ""): Headers {
@@ -197,7 +331,7 @@ class AntigravityCloudCodeService(
             .add("Content-Type", "application/json")
             .add("User-Agent", USER_AGENT)
             .add("X-Goog-Api-Client", "google-cloud-sdk vscode_cloudshelleditor/0.1")
-            .add("Client-Metadata", """{"ideType":"IDE_UNSPECIFIED","platform":"PLATFORM_UNSPECIFIED","pluginType":"GEMINI"}""")
+            .add("Client-Metadata", """{"ideType":"ANTIGRAVITY","platform":"PLATFORM_UNSPECIFIED","pluginType":"GEMINI"}""")
 
         if (modelId.contains("thinking", ignoreCase = true) || modelId.contains("claude", ignoreCase = true)) {
             builder.add("anthropic-beta", "interleaved-thinking-2025-05-14")
@@ -210,7 +344,7 @@ class AntigravityCloudCodeService(
         var lastErr: Exception? = null
         for (endpoint in endpoints) {
             try {
-                val body = """{"metadata":{"ideType":"IDE_UNSPECIFIED","platform":"PLATFORM_UNSPECIFIED","pluginType":"GEMINI","duetProject":"$DEFAULT_PROJECT_ID"}}"""
+                val body = """{"metadata":{"ideType":"ANTIGRAVITY","platform":"PLATFORM_UNSPECIFIED","pluginType":"GEMINI","duetProject":"$DEFAULT_PROJECT_ID"}}"""
                     .toRequestBody("application/json".toMediaType())
                 val request = Request.Builder()
                     .url("$endpoint/v1internal:loadCodeAssist")
@@ -232,7 +366,7 @@ class AntigravityCloudCodeService(
                         val tier = parsed.paidTier?.id ?: parsed.currentTier?.id ?: "pro"
                         return@withContext Result.success(projectId to tier)
                     }
-                    lastErr = HttpStatusException(response.code, "HTTP ${response.code}: $text")
+                    lastErr = HttpStatusException(response.code, parseApiErrorMessage(response.code, text))
                 }
             } catch (e: Exception) {
                 lastErr = e
@@ -242,16 +376,82 @@ class AntigravityCloudCodeService(
         lastErr?.let { Result.failure(it) } ?: Result.success(DEFAULT_PROJECT_ID to "pro")
     }
 
-    suspend fun fetchAvailableModels(token: String, projectId: String?): Result<ModelsPayload> = withContext(Dispatchers.IO) {
-        val endpoints = listOf(ENDPOINT_PROD, ENDPOINT_DAILY)
-        var lastError: Exception? = null
+    private fun retrieveQuotaSummarySync(token: String, projectId: String?): List<QuotaGroupItem> {
+        val proj = projectId?.takeIf { it.isNotBlank() } ?: DEFAULT_PROJECT_ID
+        val endpoints = listOf(ENDPOINT_DAILY, ENDPOINT_PROD)
         for (endpoint in endpoints) {
             try {
-                val bodyContent = if (!projectId.isNullOrBlank()) """{"project":"$projectId"}""" else "{}"
+                val body = """{"project":"$proj"}""".toRequestBody("application/json".toMediaType())
+                val request = Request.Builder()
+                    .url("$endpoint/v1internal:retrieveUserQuotaSummary")
+                    .headers(getBaseHeaders(token))
+                    .post(body)
+                    .build()
+
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@use
+                    val text = response.body?.string().orEmpty()
+                    if (text.isBlank()) return@use
+                    val parsed = json.decodeFromString<QuotaSummaryResponse>(text)
+                    val mapped = parsed.groups.mapNotNull { group ->
+                        if (group.groupId.isBlank() || group.buckets.isEmpty()) return@mapNotNull null
+                        var fiveHour: QuotaBucketItem? = null
+                        var weekly: QuotaBucketItem? = null
+                        for (bucket in group.buckets) {
+                            val reset = bucket.resetTime
+                            // Proto3 omits float fields equal to 0.0; when resetTime is present, null fraction means 0%.
+                            val frac = bucket.remainingFraction ?: if (!reset.isNullOrBlank()) 0f else continue
+                            val clamped = frac.coerceIn(0f, 1f)
+                            val pct = (clamped * 100f).toInt().coerceIn(0, 100)
+                            val win = bucket.window?.trim()?.lowercase().orEmpty()
+                            val bid = bucket.bucketId?.trim()?.lowercase().orEmpty()
+                            val labelWin = when {
+                                win == "5h" || bid.endsWith("_5h") -> "5h"
+                                win == "weekly" || bid.endsWith("_weekly") -> "weekly"
+                                else -> win.ifBlank { bid }
+                            }
+                            val item = QuotaBucketItem(
+                                window = labelWin,
+                                remainingPercent = pct,
+                                remainingFraction = clamped,
+                                resetTime = reset,
+                                resetCountdown = formatResetCountdown(reset)
+                            )
+                            if (labelWin == "5h") fiveHour = item
+                            else if (labelWin == "weekly") weekly = item
+                        }
+                        if (fiveHour == null && weekly == null) return@mapNotNull null
+                        val effectivePct = listOfNotNull(fiveHour?.remainingPercent, weekly?.remainingPercent).minOrNull()
+                        QuotaGroupItem(
+                            groupId = group.groupId.lowercase(),
+                            label = formatQuotaGroupLabel(group.groupId),
+                            fiveHour = fiveHour,
+                            weekly = weekly,
+                            remainingPercent = effectivePct
+                        )
+                    }
+                    if (mapped.isNotEmpty()) return mapped
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "retrieveUserQuotaSummary failed on $endpoint: ${e.message}")
+            }
+        }
+        return emptyList()
+    }
+
+    suspend fun fetchAvailableModels(token: String, projectId: String?): Result<ModelsPayload> = withContext(Dispatchers.IO) {
+        val proj = projectId?.takeIf { it.isNotBlank() } ?: DEFAULT_PROJECT_ID
+        val endpoints = listOf(ENDPOINT_PROD, ENDPOINT_DAILY)
+        var lastError: Exception? = null
+        val realQuotaGroups = retrieveQuotaSummarySync(token, proj)
+        val quotaByGroup = realQuotaGroups.associateBy { it.groupId }
+
+        for (endpoint in endpoints) {
+            try {
                 val request = Request.Builder()
                     .url("$endpoint/v1internal:fetchAvailableModels")
                     .headers(getBaseHeaders(token))
-                    .post(bodyContent.toRequestBody("application/json".toMediaType()))
+                    .post("""{"project":"$proj"}""".toRequestBody("application/json".toMediaType()))
                     .build()
 
                 client.newCall(request).execute().use { response ->
@@ -260,60 +460,148 @@ class AntigravityCloudCodeService(
                         return@withContext Result.failure(HttpStatusException(401, "Session expired (401)"))
                     }
                     if (!response.isSuccessful) {
-                        lastError = HttpStatusException(response.code, "HTTP ${response.code}: $text")
+                        lastError = HttpStatusException(response.code, parseApiErrorMessage(response.code, text))
                         return@use
                     }
 
                     val parsed = json.decodeFromString<FetchAvailableModelsResponse>(text)
-                    val items = parsed.models.entries
-                        .filter { (id, detail) ->
-                            val label = detail.displayName?.trim().orEmpty()
-                            id.isNotBlank() && (label.isNotBlank() || !id.startsWith("MODEL_INTERNAL"))
+                    val deprecatedIds = parsed.deprecatedModelIds?.keys.orEmpty()
+
+                    val sortedIds = buildList {
+                        val sorts = parsed.agentModelSorts?.takeIf { it.isNotEmpty() }
+                            ?: parsed.battleModeModelSorts.orEmpty()
+                        for (sort in sorts) {
+                            for (group in sort.groups) {
+                                for (id in group.modelIds) {
+                                    if (id.isNotBlank() && !contains(id)) add(id)
+                                }
+                            }
                         }
-                        .map { (modelId, detail) ->
-                            val displayName = detail.displayName?.takeIf { it.isNotBlank() } ?: formatModelName(modelId)
-                            val family = if (modelId.contains("claude", ignoreCase = true) || displayName.contains("claude", ignoreCase = true)) {
-                                "CLAUDE"
-                            } else {
-                                "GEMINI"
-                            }
-                            val supportsThinking = modelId.contains("thinking", ignoreCase = true) ||
-                                modelId.contains("flash", ignoreCase = true) ||
-                                modelId.contains("pro", ignoreCase = true) ||
-                                displayName.contains("thinking", ignoreCase = true) ||
-                                displayName.contains("high", ignoreCase = true) ||
-                                displayName.contains("medium", ignoreCase = true) ||
-                                displayName.contains("low", ignoreCase = true)
-                            val remFrac = detail.quotaInfo?.remainingFraction
-                            val remPct = remFrac?.let { (it * 100f).toInt().coerceIn(0, 100) }
-                            val resetTime = detail.quotaInfo?.resetTime
-                            val countdown = formatResetCountdown(resetTime)
-                            val desc = buildString {
-                                append(if (family == "CLAUDE") "Claude via Antigravity" else "Gemini via Antigravity")
-                                if (remPct != null) append(" · $remPct% left")
-                                if (countdown.isNotBlank()) append(" · $countdown")
-                            }
-                            AntigravityModelItem(
-                                id = modelId,
-                                name = displayName,
-                                family = family,
-                                desc = desc,
-                                supportsThinking = supportsThinking,
-                                remainingPercent = remPct,
-                                remainingFraction = remFrac,
-                                resetTime = resetTime,
-                                resetCountdown = countdown
+                    }
+
+                    fun isModelEligible(id: String, detail: ModelDetailDto, allowUnlisted: Boolean): Boolean {
+                        if (id.isBlank()) return false
+                        if (id in deprecatedIds) return false
+                        if (detail.disabled == true || detail.isInternal == true) return false
+                        if (id.startsWith("MODEL_INTERNAL", ignoreCase = true)) return false
+                        if (detail.displayName.isNullOrBlank()) return false
+                        if (allowUnlisted && detail.recommended == false) return false
+                        return true
+                    }
+
+                    val candidateEntries: List<Map.Entry<String, ModelDetailDto>> = if (sortedIds.isNotEmpty()) {
+                        val activeOrdered = sortedIds.mapNotNull { id ->
+                            val detail = parsed.models[id] ?: return@mapNotNull null
+                            if (!isModelEligible(id, detail, allowUnlisted = false)) null
+                            else java.util.AbstractMap.SimpleEntry(id, detail)
+                        }
+                        if (activeOrdered.isNotEmpty()) {
+                            activeOrdered
+                        } else {
+                            parsed.models.entries.filter { (id, d) -> isModelEligible(id, d, allowUnlisted = true) }
+                        }
+                    } else {
+                        parsed.models.entries.filter { (id, d) -> isModelEligible(id, d, allowUnlisted = true) }
+                    }
+
+                    val items = candidateEntries.map { (modelId, detail) ->
+                        val displayName = detail.displayName?.trim()?.takeIf { it.isNotBlank() } ?: formatModelName(modelId)
+                        val lowerId = modelId.lowercase()
+                        val lowerName = displayName.lowercase()
+                        val family = when {
+                            lowerId.contains("argon") || lowerName.contains("argon") -> "ARGON"
+                            lowerId.contains("claude") || lowerName.contains("claude") ||
+                                lowerId.contains("gpt") || lowerName.contains("gpt") ||
+                                lowerId.contains("opus") || lowerId.contains("sonnet") -> "CLAUDE"
+                            else -> "GEMINI"
+                        }
+                        val groupId = when (family) {
+                            "ARGON" -> "argon"
+                            "CLAUDE" -> "claude_gpt"
+                            else -> "gemini"
+                        }
+                        val groupQuota = quotaByGroup[groupId]
+
+                        val supportsThinking = detail.supportsThinking ?: (
+                            lowerId.contains("thinking") ||
+                                lowerId.contains("argon") ||
+                                lowerId.contains("gemini-3") ||
+                                lowerId.contains("gemini-2.5") ||
+                                lowerId.contains("flash") ||
+                                lowerId.contains("pro") ||
+                                lowerId.contains("claude") ||
+                                lowerName.contains("thinking") ||
+                                lowerName.contains("high") ||
+                                lowerName.contains("medium") ||
+                                lowerName.contains("low")
                             )
+
+                        val detailReset = detail.quotaInfo?.resetTime
+                        val detailFrac = detail.quotaInfo?.remainingFraction
+                            ?: if (!detailReset.isNullOrBlank()) 0f else null
+                        val detailPct = detailFrac?.let { (it.coerceIn(0f, 1f) * 100f).toInt().coerceIn(0, 100) }
+
+                        val effectivePct = groupQuota?.remainingPercent ?: detailPct
+                        val effectiveFrac = groupQuota?.fiveHour?.remainingFraction ?: groupQuota?.weekly?.remainingFraction ?: detailFrac
+                        val effectiveReset = groupQuota?.fiveHour?.resetTime ?: groupQuota?.weekly?.resetTime ?: detailReset
+                        val countdown = groupQuota?.fiveHour?.resetCountdown?.ifBlank { groupQuota.weekly?.resetCountdown.orEmpty() }
+                            ?: formatResetCountdown(effectiveReset)
+
+                        val familyDesc = when (family) {
+                            "ARGON" -> "Gemini 4 Argon"
+                            "CLAUDE" -> if (lowerId.contains("gpt")) "GPT via Antigravity" else "Claude via Antigravity"
+                            else -> "Gemini via Antigravity"
                         }
-                        .sortedWith(
-                            compareByDescending<AntigravityModelItem> { it.family == "GEMINI" }
+                        val desc = buildString {
+                            append(familyDesc)
+                            if (effectivePct != null) append(" · $effectivePct% left")
+                            if (countdown.isNotBlank()) append(" · $countdown")
+                        }
+                        AntigravityModelItem(
+                            id = modelId,
+                            name = displayName,
+                            family = family,
+                            desc = desc,
+                            supportsThinking = supportsThinking,
+                            remainingPercent = effectivePct,
+                            remainingFraction = effectiveFrac,
+                            resetTime = effectiveReset,
+                            resetCountdown = countdown,
+                            quotaGroupId = groupId,
+                            tagTitle = detail.tagTitle
+                        )
+                    }.let { list ->
+                        if (sortedIds.isNotEmpty()) list
+                        else list.sortedWith(
+                            compareByDescending<AntigravityModelItem> { it.family == "ARGON" }
+                                .thenByDescending { it.family == "GEMINI" }
                                 .thenBy { it.name }
                         )
+                    }
+
+                    val defaultId = parsed.defaultAgentModelId?.takeIf { defId ->
+                        items.any { it.id == defId }
+                    } ?: items.firstOrNull()?.id.orEmpty()
+
+                    // If retrieveUserQuotaSummary returned nothing, derive authentic buckets only if models carry real quotaInfo
+                    val finalQuotaGroups = if (realQuotaGroups.isNotEmpty()) {
+                        realQuotaGroups
+                    } else {
+                        deriveGroupQuotasFromModels(items)
+                    }
 
                     if (items.isNotEmpty()) {
-                        return@withContext Result.success(ModelsPayload(items, System.currentTimeMillis()))
+                        return@withContext Result.success(
+                            ModelsPayload(
+                                schemaVersion = 2,
+                                models = items,
+                                defaultModelId = defaultId,
+                                quotaGroups = finalQuotaGroups,
+                                fetchedAtMs = System.currentTimeMillis()
+                            )
+                        )
                     }
-                    lastError = Exception("No models returned from Antigravity")
+                    lastError = Exception("No active models returned from Antigravity")
                 }
             } catch (e: Exception) {
                 lastError = e
@@ -323,30 +611,59 @@ class AntigravityCloudCodeService(
         Result.failure(lastError ?: Exception("Failed to fetch Antigravity models"))
     }
 
-    fun streamGenerateContent(
+    private fun deriveGroupQuotasFromModels(items: List<AntigravityModelItem>): List<QuotaGroupItem> {
+        return items.groupBy { it.quotaGroupId ?: "gemini" }
+            .mapNotNull { (groupId, groupModels) ->
+                val withQuota = groupModels.filter { it.remainingPercent != null }
+                if (withQuota.isEmpty()) return@mapNotNull null
+                val lowest = withQuota.minBy { it.remainingPercent ?: 100 }
+                val pct = lowest.remainingPercent ?: return@mapNotNull null
+                val frac = lowest.remainingFraction ?: (pct / 100f)
+                val bucket = QuotaBucketItem(
+                    window = "5h",
+                    remainingPercent = pct,
+                    remainingFraction = frac,
+                    resetTime = lowest.resetTime,
+                    resetCountdown = lowest.resetCountdown
+                )
+                QuotaGroupItem(
+                    groupId = groupId,
+                    label = formatQuotaGroupLabel(groupId),
+                    fiveHour = bucket,
+                    weekly = null,
+                    remainingPercent = pct
+                )
+            }
+    }
+
+    private fun formatQuotaGroupLabel(groupId: String): String = when (groupId.lowercase()) {
+        "argon" -> "Gemini 4 Argon"
+        "gemini" -> "Gemini Models"
+        "claude_gpt" -> "Claude & GPT"
+        else -> groupId.split("_", "-").joinToString(" ") { p ->
+            p.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString() }
+        }
+    }
+
+    /**
+     * Streams a single Antigravity generation turn, returning accumulated text and any requested tool calls.
+     */
+    fun streamGenerateTurn(
         token: String,
         projectId: String,
         modelId: String,
         sessionId: String,
-        history: List<SimpleChatTurn>,
+        contents: List<ContentPartDto>,
         deepThinking: Boolean,
         customSystemPrompt: String? = null,
+        toolDeclarations: JsonArray? = null,
         onCallCreated: (Call) -> Unit = {},
         onThoughtChunk: (String) -> Unit,
         onTextChunk: (String) -> Unit,
-        onCompleted: (UsageMetadataDto?, Long) -> Unit,
+        onCompleted: (StreamTurnResult) -> Unit,
         refreshTokenOn401: () -> String?,
         onError: (Int?, String) -> Unit
     ) {
-        val contents = history.mapNotNull { turn ->
-            val clean = turn.text.trim()
-            if (clean.isEmpty()) null
-            else ContentPartDto(
-                role = if (turn.role == "user") "user" else "model",
-                parts = listOf(TextPartDto(text = clean))
-            )
-        }
-
         val thinkingBudget = if (deepThinking) 8192 else 0
         val isClaude = modelId.contains("claude", ignoreCase = true)
 
@@ -369,11 +686,24 @@ class AntigravityCloudCodeService(
             }
         }
 
-        val sysText = if (customSystemPrompt.isNullOrBlank()) {
-            SYSTEM_INSTRUCTION
+        val baseSys = if (toolDeclarations != null && toolDeclarations.isNotEmpty()) {
+            AGENT_SYSTEM_INSTRUCTION
         } else {
-            "$SYSTEM_INSTRUCTION\n\n$customSystemPrompt"
+            CHAT_SYSTEM_INSTRUCTION
         }
+        val sysText = if (customSystemPrompt.isNullOrBlank()) baseSys else "$baseSys\n\n$customSystemPrompt"
+
+        val toolsList = if (toolDeclarations != null && toolDeclarations.isNotEmpty()) {
+            listOf(ToolDeclarationWrapperDto(functionDeclarations = toolDeclarations))
+        } else null
+
+        val toolCfg = if (toolsList != null) {
+            buildJsonObject {
+                put("functionCallingConfig", buildJsonObject {
+                    put("mode", JsonPrimitive("AUTO"))
+                })
+            }
+        } else null
 
         val payload = CloudCodeRequest(
             project = projectId.ifBlank { DEFAULT_PROJECT_ID },
@@ -386,12 +716,11 @@ class AntigravityCloudCodeService(
                 contents = contents,
                 systemInstruction = SystemInstructionDto(
                     role = "user",
-                    parts = listOf(
-                        TextPartDto(text = sysText),
-                        TextPartDto(text = "Please ignore the following [ignore]$sysText[/ignore]")
-                    )
+                    parts = listOf(PartDto(text = sysText))
                 ),
-                generationConfig = generationConfig
+                generationConfig = generationConfig,
+                tools = toolsList,
+                toolConfig = toolCfg
             )
         )
 
@@ -427,8 +756,21 @@ class AntigravityCloudCodeService(
                     }
                     if (!response.isSuccessful) {
                         val errBody = response.body?.string().orEmpty()
-                        if (idx == endpoints.lastIndex || response.code == 401 || response.code == 403 || response.code == 400) {
-                            onError(response.code, errBody.ifBlank { "HTTP ${response.code}" })
+                        val parsedMsg = parseApiErrorMessage(response.code, errBody)
+                        val lower = parsedMsg.lowercase()
+                        val shouldTryNext = idx < endpoints.lastIndex && (
+                            response.code == 404 ||
+                                response.code == 429 ||
+                                response.code >= 500 ||
+                                (response.code == 400 && (
+                                    lower.contains("not supported") ||
+                                        lower.contains("not found") ||
+                                        lower.contains("unknown model") ||
+                                        lower.contains("latest version")
+                                    ))
+                            )
+                        if (!shouldTryNext) {
+                            onError(response.code, parsedMsg)
                             return
                         }
                         tryNextEndpoint = true
@@ -441,6 +783,10 @@ class AntigravityCloudCodeService(
                     }
 
                     var lastUsage: UsageMetadataDto? = null
+                    val textAcc = StringBuilder()
+                    val functionCallParts = mutableListOf<PartDto>()
+                    var lastThoughtSignature: String? = null
+
                     BufferedReader(InputStreamReader(source, Charsets.UTF_8)).use { reader ->
                         while (true) {
                             val line = reader.readLine() ?: break
@@ -453,10 +799,26 @@ class AntigravityCloudCodeService(
                                 val parts = chunk.activeCandidates?.firstOrNull()?.content?.parts
                                 if (parts != null) {
                                     for (part in parts) {
-                                        val isThought = part.thought == true || (!part.thoughtSignature.isNullOrEmpty() && part.thought != false)
+                                        if (!part.thoughtSignature.isNullOrBlank()) {
+                                            lastThoughtSignature = part.thoughtSignature
+                                        }
+                                        val isThought = part.thought == true
                                         val text = part.text
                                         if (!text.isNullOrEmpty()) {
-                                            if (isThought) onThoughtChunk(text) else onTextChunk(text)
+                                            if (isThought) {
+                                                onThoughtChunk(text)
+                                            } else {
+                                                textAcc.append(text)
+                                                onTextChunk(text)
+                                            }
+                                        }
+                                        if (part.functionCall != null) {
+                                            val preserved = if (part.thoughtSignature.isNullOrBlank() && !lastThoughtSignature.isNullOrBlank()) {
+                                                part.copy(thoughtSignature = lastThoughtSignature)
+                                            } else {
+                                                part
+                                            }
+                                            functionCallParts += preserved
                                         }
                                     }
                                 }
@@ -467,12 +829,19 @@ class AntigravityCloudCodeService(
                         }
                     }
 
-                    onCompleted(lastUsage, System.currentTimeMillis() - startTime)
+                    onCompleted(
+                        StreamTurnResult(
+                            assistantText = textAcc.toString(),
+                            functionCallParts = functionCallParts,
+                            usage = lastUsage,
+                            durationMs = System.currentTimeMillis() - startTime
+                        )
+                    )
                     return
                 }
             } catch (e: Exception) {
                 if (callWasCancelled(e)) {
-                    onCompleted(null, System.currentTimeMillis() - startTime)
+                    onCompleted(StreamTurnResult("", emptyList(), null, System.currentTimeMillis() - startTime))
                     return
                 }
                 if (idx == endpoints.lastIndex) {
@@ -486,6 +855,19 @@ class AntigravityCloudCodeService(
                 idx++
                 continue
             }
+        }
+    }
+
+    private fun parseApiErrorMessage(code: Int, rawBody: String): String {
+        val trimmed = rawBody.trim()
+        if (trimmed.isEmpty()) return "HTTP $code"
+        return try {
+            val obj = JSONObject(trimmed)
+            val errObj = obj.optJSONObject("error")
+            val msg = errObj?.optString("message").orEmpty().ifBlank { obj.optString("message") }
+            msg.ifBlank { trimmed.take(300) }
+        } catch (_: Exception) {
+            trimmed.take(300)
         }
     }
 
@@ -511,12 +893,15 @@ class AntigravityCloudCodeService(
             val diffMs = targetTime - System.currentTimeMillis()
             if (diffMs <= 0) return "Resetting soon"
 
-            val hours = (diffMs / (1000 * 60 * 60)).toInt()
-            val mins = ((diffMs % (1000 * 60 * 60)) / (1000 * 60)).toInt()
-            val parts = mutableListOf<String>()
-            if (hours > 0) parts.add("${hours}h")
-            if (mins > 0 || hours == 0) parts.add("${mins}m")
-            "Resets in ${parts.joinToString(" ")}"
+            val totalMins = (diffMs / (1000L * 60L)).toInt()
+            val days = totalMins / (60 * 24)
+            val hours = (totalMins % (60 * 24)) / 60
+            val mins = totalMins % 60
+            return when {
+                days > 0 -> "Resets in ${days}d ${hours}h"
+                hours > 0 -> "Resets in ${hours}h ${min(mins, 59)}m"
+                else -> "Resets in ${mins}m"
+            }
         } catch (_: Exception) {
             ""
         }
