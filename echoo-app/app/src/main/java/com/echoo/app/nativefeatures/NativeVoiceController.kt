@@ -25,6 +25,17 @@ class NativeVoiceController(
 ) {
     companion object {
         private const val TAG = "EchooVoice"
+
+        fun cleanSpeechText(text: String): String {
+            return text
+                .replace(Regex("```[\\s\\S]*?```"), " code block omitted. ")
+                .replace(Regex("`([^`]+)`"), "$1")
+                .replace(Regex("\\[([^\\]]+)\\]\\([^)]+\\)"), "$1")
+                .replace(Regex("https?://\\S+"), " link ")
+                .replace(Regex("[*_`#>~]+"), "")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+        }
     }
 
     private val appContext = context.applicationContext
@@ -280,12 +291,5 @@ class NativeVoiceController(
         return if (parts.size >= 2) Locale(parts[0], parts[1]) else Locale(parts[0].ifBlank { "en" })
     }
 
-    private fun cleanForSpeech(text: String): String {
-        return text
-            .replace(Regex("```[\\s\\S]*?```"), " code block omitted. ")
-            .replace(Regex("[*_`#>]+"), "")
-            .replace(Regex("https?://\\S+"), " link ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-    }
+    private fun cleanForSpeech(text: String): String = cleanSpeechText(text)
 }

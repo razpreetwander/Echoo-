@@ -14,6 +14,7 @@ import android.webkit.WebView
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.content.ContextCompat
 import com.echoo.app.api.AntigravityCloudCodeService
+import com.echoo.app.api.FishAudioTtsService
 import com.echoo.app.api.HttpStatusException
 import com.echoo.app.api.SimpleChatTurn
 import com.echoo.app.auth.AntigravityAuthStore
@@ -53,6 +54,7 @@ class EchooAndroidBridge(
     private val authStore = AntigravityAuthStore(appContext)
     private val oauthManager = GoogleOAuthManager()
     private val cloudCode = AntigravityCloudCodeService()
+    private val fishAudio = FishAudioTtsService(appContext)
     private val shellRunner = LocalShellRunner(appContext)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val tokenMutex = Mutex()
@@ -491,12 +493,79 @@ class EchooAndroidBridge(
 
     @JavascriptInterface
     fun speakText(text: String, language: String) {
-        voiceController.speak(text, language)
+        fishAudio.stop()
+        voiceController.stopSpeaking()
+        val clean = NativeVoiceController.cleanSpeechText(text)
+        if (clean.isBlank()) {
+            emitToJs("ttsDone", JSONObject().toString())
+            return
+        }
+        if (fishAudio.shouldUseFish()) {
+            fishAudio.speak(
+                cleanText = clean,
+                onCompleted = { err ->
+                    val payload = JSONObject()
+                    if (err != null) payload.put("error", err)
+                    emitToJs("ttsDone", payload.toString())
+                },
+                onOfflineFallback = { fallbackText ->
+                    voiceController.speak(fallbackText, language)
+                }
+            )
+        } else {
+            voiceController.speak(clean, language)
+        }
     }
 
     @JavascriptInterface
     fun stopSpeaking() {
+        fishAudio.stop()
         voiceController.stopSpeaking()
+    }
+
+    // ---------------- Fish.audio Free TTS & Voice Presets ----------------
+
+    @JavascriptInterface
+    fun getFishConfigJson(): String = fishAudio.getConfigJson()
+
+    @JavascriptInterface
+    fun setFishVoice(voiceId: String, voiceName: String) {
+        fishAudio.selectVoice(voiceId, voiceName)
+        emitToJs("onFishConfigUpdated", fishAudio.getConfigJson())
+    }
+
+    @JavascriptInterface
+    fun setFishSettings(enabled: Boolean, model: String, apiKey: String) {
+        fishAudio.isEnabled = enabled
+        fishAudio.ttsModel = model
+        if (apiKey.isNotBlank()) {
+            fishAudio.apiKey = apiKey
+        }
+        emitToJs("onFishConfigUpdated", fishAudio.getConfigJson())
+    }
+
+    @JavascriptInterface
+    fun searchFishVoicesAsync(requestId: String, query: String, language: String) {
+        scope.launch {
+            val raw = fishAudio.searchVoices(query, language)
+            val obj = runCatching { JSONObject(raw) }.getOrElse {
+                JSONObject().put("error", "Parse error").put("voices", JSONArray())
+            }
+            obj.put("requestId", requestId)
+            emitToJs("onFishVoicesResult", obj.toString())
+        }
+    }
+
+    @JavascriptInterface
+    fun checkFishStatusAsync(requestId: String) {
+        scope.launch {
+            val raw = fishAudio.checkCreditsAndHealth()
+            val obj = runCatching { JSONObject(raw) }.getOrElse {
+                JSONObject().put("ok", false).put("creditText", "Check failed")
+            }
+            obj.put("requestId", requestId)
+            emitToJs("onFishStatusResult", obj.toString())
+        }
     }
 
     // ---------------- Sandboxed Local Shell (Terminal) ----------------
@@ -635,6 +704,7 @@ class EchooAndroidBridge(
     fun destroy() {
         callbackServerJob?.cancel()
         oauthManager.stopLocalCallbackServer()
+        fishAudio.destroy()
         voiceController.destroy()
         activeCalls.values.forEach { runCatching { it.cancel() } }
         activeCalls.clear()

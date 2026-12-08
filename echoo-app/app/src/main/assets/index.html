@@ -530,6 +530,23 @@ body,button,input,textarea,select{font-family:var(--font)}
 .pv-top h4{margin:0;flex:1;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pv-frame{flex:1;width:100%;border:0;background:#fff}
 
+/* Keep bottom sheets above #liveScreen (z-index:80) so Voice Picker works mid-call */
+.sheet-bg{z-index:95}
+.sheet{z-index:96}
+
+/* Live Conversation Voice Pill & Voice Picker UI */
+.live-top{display:flex;align-items:center;gap:8px;width:100%}
+.live-voice-pill{margin-left:auto;display:inline-flex;align-items:center;gap:5px;padding:5px 11px;border-radius:999px;background:var(--card);border:1px solid var(--line);color:var(--fg);font-size:12px;font-weight:700;max-width:62vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 4px 14px #00000018}
+.voice-tabs{display:flex;gap:6px;overflow-x:auto;padding:2px 0 8px;margin-bottom:4px}
+.voice-tabs::-webkit-scrollbar{display:none}
+.voice-list{display:flex;flex-direction:column;gap:6px;max-height:46dvh;overflow-y:auto}
+.voice-card{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--card);text-align:left;width:100%}
+.voice-card.sel{border-color:var(--blue);background:rgba(37,99,235,.08)}
+.voice-meta{flex:1;min-width:0}
+.voice-meta b{display:block;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.voice-meta small{display:block;font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.voice-badge{font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:999px;background:var(--soft);color:var(--muted);flex-shrink:0}
+
 @keyframes blink{0%,100%{opacity:1}50%{opacity:.35}}
 
 </style>
@@ -771,8 +788,11 @@ body,button,input,textarea,select{font-family:var(--font)}
   const authListeners = new Set();
   const modelListeners = new Set();
   const permListeners = new Set();
+  const fishListeners = new Set();
   const activeStreams = new Map();
   const pendingShells = new Map();
+  const pendingFishSearches = new Map();
+  const pendingFishStatus = new Map();
   let sttHandlers = null;
   let ttsDoneCallback = null;
 
@@ -790,6 +810,18 @@ body,button,input,textarea,select{font-family:var(--font)}
     authError: ''
   };
   let cachedModels = { models: [], fetchedAtMs: 0, error: '' };
+  let cachedFishConfig = {
+    enabled: true,
+    model: 's3-pro-free',
+    voiceId: '613e92112e6e4d80b3299d7c0e3e91f3',
+    voiceName: 'Oggy (Hindi)',
+    hasKey: false,
+    apiKeyMasked: '',
+    apiKey: '',
+    lastEngineUsed: '',
+    lastStatusNote: 'Free tier ready (s3-pro-free)',
+    voices: []
+  };
 
   function parseJsonSafe(raw, fallback) {
     if (typeof raw !== 'string') return raw && typeof raw === 'object' ? raw : fallback;
@@ -807,6 +839,12 @@ body,button,input,textarea,select{font-family:var(--font)}
       const m = parseJsonSafe(global.AndroidBridge.getCachedModelsJson(), null);
       if (m && typeof m === 'object' && Array.isArray(m.models)) {
         cachedModels = Object.assign({ models: [], fetchedAtMs: 0, error: '' }, m);
+      }
+    } catch (e) {}
+    try {
+      if (typeof global.AndroidBridge.getFishConfigJson === 'function') {
+        const fc = parseJsonSafe(global.AndroidBridge.getFishConfigJson(), null);
+        if (fc && typeof fc === 'object') cachedFishConfig = Object.assign({}, cachedFishConfig, fc);
       }
     } catch (e) {}
   }
@@ -886,6 +924,34 @@ body,button,input,textarea,select{font-family:var(--font)}
       const cb = ttsDoneCallback;
       ttsDoneCallback = null;
       cb && cb(parseJsonSafe(jsonStr, {}));
+    },
+
+    onFishConfigUpdated(jsonStr) {
+      const data = parseJsonSafe(jsonStr, null);
+      if (data && typeof data === 'object') {
+        cachedFishConfig = Object.assign({}, cachedFishConfig, data);
+      }
+      fishListeners.forEach(cb => { try { cb(cachedFishConfig); } catch (e) {} });
+    },
+
+    onFishVoicesResult(jsonStr) {
+      const res = parseJsonSafe(jsonStr, {});
+      const entry = pendingFishSearches.get(res.requestId || '');
+      if (entry) {
+        pendingFishSearches.delete(res.requestId || '');
+        clearTimeout(entry.timer);
+        entry.resolve(res);
+      }
+    },
+
+    onFishStatusResult(jsonStr) {
+      const res = parseJsonSafe(jsonStr, {});
+      const entry = pendingFishStatus.get(res.requestId || '');
+      if (entry) {
+        pendingFishStatus.delete(res.requestId || '');
+        clearTimeout(entry.timer);
+        entry.resolve(res);
+      }
     }
   };
 
@@ -1016,7 +1082,11 @@ body,button,input,textarea,select{font-family:var(--font)}
     },
 
     speak(text, language = 'en-IN', onDone) {
+      const prevCb = ttsDoneCallback;
       ttsDoneCallback = typeof onDone === 'function' ? onDone : null;
+      if (prevCb) {
+        try { prevCb({ cancelled: true }); } catch (e) {}
+      }
       if (hasBridge()) {
         global.AndroidBridge.speakText(String(text || ''), language);
         return true;
@@ -1029,11 +1099,66 @@ body,button,input,textarea,select{font-family:var(--font)}
       ttsDoneCallback = null;
       if (hasBridge()) {
         try { global.AndroidBridge.stopSpeaking(); } catch (e) {}
-      }
-      if ('speechSynthesis' in global) {
+      } else if ('speechSynthesis' in global) {
         try { global.speechSynthesis.cancel(); } catch (e) {}
       }
       cb && cb({ cancelled: true });
+    },
+
+    getFishConfig() {
+      refreshFromBridgeSync();
+      return Object.assign({}, cachedFishConfig);
+    },
+
+    onFishChange(cb) {
+      fishListeners.add(cb);
+      return () => fishListeners.delete(cb);
+    },
+
+    setFishVoice(voiceId, voiceName) {
+      if (hasBridge() && typeof global.AndroidBridge.setFishVoice === 'function') {
+        global.AndroidBridge.setFishVoice(String(voiceId || ''), String(voiceName || ''));
+      } else {
+        cachedFishConfig.voiceId = voiceId;
+        cachedFishConfig.voiceName = voiceName;
+        fishListeners.forEach(cb => { try { cb(cachedFishConfig); } catch (e) {} });
+      }
+    },
+
+    setFishSettings(enabled, model, apiKey) {
+      if (hasBridge() && typeof global.AndroidBridge.setFishSettings === 'function') {
+        global.AndroidBridge.setFishSettings(!!enabled, String(model || 's3-pro-free'), String(apiKey || ''));
+      }
+    },
+
+    searchFishVoices(query, language = '') {
+      if (!hasBridge() || typeof global.AndroidBridge.searchFishVoicesAsync !== 'function') {
+        return Promise.resolve({ voices: [], error: 'Android APK required for live voice search' });
+      }
+      return new Promise(resolve => {
+        const reqId = makeId('fv');
+        const timer = setTimeout(() => {
+          pendingFishSearches.delete(reqId);
+          resolve({ voices: [], error: 'Search timed out' });
+        }, 18000);
+        pendingFishSearches.set(reqId, { resolve, timer });
+        global.AndroidBridge.searchFishVoicesAsync(reqId, String(query || ''), String(language || ''));
+      });
+    },
+
+    checkFishStatus() {
+      if (!hasBridge() || typeof global.AndroidBridge.checkFishStatusAsync !== 'function') {
+        return Promise.resolve({ ok: false, creditText: 'Open in Echoo APK', freeStatus: '' });
+      }
+      return new Promise(resolve => {
+        const reqId = makeId('fs');
+        const timer = setTimeout(() => {
+          pendingFishStatus.delete(reqId);
+          resolve({ ok: false, creditText: 'Status check timed out', freeStatus: '' });
+        }, 15000);
+        pendingFishStatus.set(reqId, { resolve, timer });
+        global.AndroidBridge.checkFishStatusAsync(reqId);
+      });
     },
 
     execShell(sessionId, command) {
@@ -3117,8 +3242,11 @@ openProject = function(id) {
   else if (savedModelId) curModel = savedModelId;
   else if (curModel === 'Astar') curModel = 'gemini-2.5-flash';
 
-  // Ensure speechSynthesis.cancel polyfill triggers native TTS stop
-  if (!window.speechSynthesis) {
+  // Always override speechSynthesis.cancel on Android so Play/Stop button halts Fish.audio & native TTS cleanly
+  if (N.isAndroid()) {
+    window.speechSynthesis = window.speechSynthesis || {};
+    window.speechSynthesis.cancel = () => { N.stopSpeak(); };
+  } else if (!window.speechSynthesis) {
     window.speechSynthesis = { cancel() { N.stopSpeak(); } };
   }
 
@@ -3996,6 +4124,33 @@ openProject = function(id) {
   let liveSessionId = 'live_' + Date.now();
   let liveHistory = [];
 
+  function ensureLiveVoiceBtn() {
+    const top = document.querySelector('#liveScreen .live-top');
+    if (!top) return;
+    let btn = $('liveVoiceBtn');
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'liveVoiceBtn';
+      btn.className = 'live-voice-pill';
+      top.appendChild(btn);
+    }
+    const cfg = N.getFishConfig();
+    const label = cfg.enabled && cfg.voiceId !== 'android_offline'
+      ? `🎙️ ${cfg.voiceName || 'Oggy (Hindi)'}`
+      : '🎙️ Device Voice';
+    btn.textContent = label + ' ▾';
+    btn.onclick = e => {
+      e.stopPropagation();
+      openVoicePickerSheet(true);
+    };
+  }
+
+  N.onFishChange(() => {
+    ensureLiveVoiceBtn();
+    if ($('pgSettings') && $('pgSettings').classList.contains('open')) renderSettings($('setQ')?.value || '');
+  });
+
   startLive = function () {
     if (!N.isAndroid()) return _origStartLive();
     live.on = true;
@@ -4003,6 +4158,7 @@ openProject = function(id) {
     live.busy = false;
     liveSessionId = 'live_' + Date.now();
     liveHistory = [];
+    ensureLiveVoiceBtn();
     $('liveScreen').classList.add('active');
     $('liveCaption').textContent = '';
     $('liveStatus').textContent = 'Listening…';
@@ -4039,6 +4195,12 @@ openProject = function(id) {
     N.cancelVoice();
     $('liveStatus').textContent = 'Thinking…';
     const auth = N.getAuthState();
+    const cfg = N.getFishConfig();
+    const activeVoice = (cfg.voices || []).find(v => v.id === cfg.voiceId);
+    const isHindiVoice = !!(activeVoice && /hi/i.test(activeVoice.lang || ''));
+    const langHint = isHindiVoice
+      ? `Your spoken voice right now is "${cfg.voiceName}" (Hindi). Reply naturally in conversational Hindi or Hinglish matching the user's language, ready to read aloud cleanly without markdown symbols.`
+      : `Reply clearly in natural conversational language matching the user's language, ready to read aloud cleanly without markdown symbols.`;
     let ans = '';
     if (auth.isLoggedIn) {
       liveHistory.push({ role: 'user', text: s });
@@ -4047,7 +4209,7 @@ openProject = function(id) {
         ans = await N.askOnce(s, {
           sessionId: liveSessionId,
           modelId: curModel,
-          systemPrompt: `You are Echoo in a live real-time Android voice conversation with ${userName()}. Keep replies clear, warm, natural for spoken audio, and concise (2-4 sentences).`,
+          systemPrompt: `You are Echoo in a live real-time Android voice conversation with ${userName()}. ${langHint} Keep replies concise (2-4 sentences).`,
           messages: liveHistory
         });
         liveHistory.push({ role: 'assistant', text: ans });
@@ -4060,7 +4222,7 @@ openProject = function(id) {
     if (!live.on) { live.busy = false; return; }
     $('liveCaption').textContent = 'Echoo: ' + ans;
     if (live.speaker) {
-      $('liveStatus').textContent = 'Speaking…';
+      $('liveStatus').textContent = `Speaking (${cfg.voiceName || 'Voice'})…`;
       talk(ans, () => {
         live.busy = false;
         if (live.on) { $('liveStatus').textContent = 'Your turn'; listen(); }
@@ -4395,17 +4557,160 @@ openProject = function(id) {
     });
   };
 
-  /* ---------- 12. Settings: Antigravity, Font, Notifications, Storage, About, Logout ---------- */
+  /* ---------- 12. Fish.audio Free Voice Picker & Full Voice Settings ---------- */
+  function voiceCatList(voices) {
+    const cats = ['All'];
+    (voices || []).forEach(v => {
+      if (v.category && !cats.includes(v.category)) cats.push(v.category);
+    });
+    return cats;
+  }
+
+  function bindVoiceListEvents(root, cfg, onPicked) {
+    root.querySelectorAll('.voice-card[data-vid]').forEach(el => {
+      el.onclick = () => {
+        const vid = el.dataset.vid;
+        const vname = el.dataset.vname || vid;
+        N.setFishVoice(vid, vname);
+        toast(`Voice: ${vname} (${cfg.model || 's3-pro-free'})`);
+        onPicked && onPicked(vid, vname);
+      };
+    });
+  }
+
+  window.openVoicePickerSheet = function (fromLive = false) {
+    let curCat = 'All';
+    let liveResults = null;
+    let searching = false;
+
+    const paintSheet = (s) => {
+      const cfg = N.getFishConfig();
+      const baseVoices = cfg.voices || [];
+      const cats = voiceCatList(baseVoices);
+      const list = liveResults !== null
+        ? liveResults
+        : (curCat === 'All' ? baseVoices : baseVoices.filter(v => v.category === curCat));
+
+      s.innerHTML = `
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+          <h4 style="margin:0;flex:1">AI Voice · Fish.audio Free</h4>
+          <span class="ag-pill">${esc(cfg.model || 's3-pro-free')} · \$0</span>
+        </div>
+        <div style="display:flex;gap:6px;margin-bottom:8px">
+          <input class="fld" id="vpSearchIn" placeholder="Search Fish.audio voices (e.g. arijit, punjabi, jarvis)…" style="flex:1;margin:0;height:38px" autocomplete="off">
+          <button type="button" class="pill" id="vpSearchGo">${searching ? '…' : 'Find'}</button>
+        </div>
+        <div class="voice-tabs">
+          ${liveResults !== null ? `<button type="button" class="pill on" id="vpClearSearch">← Presets</button>` : ''}
+          ${cats.map(c => `<button type="button" class="pill ${liveResults === null && curCat === c ? 'on' : ''}" data-vcat="${esc(c)}">${esc(c)}</button>`).join('')}
+        </div>
+        <div class="voice-list">
+          ${list.length ? list.map(v => `
+            <button type="button" class="voice-card ${v.id === cfg.voiceId ? 'sel' : ''}" data-vid="${esc(v.id)}" data-vname="${esc(v.name)}">
+              <div class="voice-meta">
+                <b>${esc(v.name)}</b>
+                <small>${esc(v.desc || v.category || '')}</small>
+              </div>
+              <span class="voice-badge">${esc((v.lang || 'multi').toUpperCase())}</span>
+            </button>
+          `).join('') : '<div class="hint">No matching voices found.</div>'}
+        </div>
+        <div class="sbtns" style="margin-top:10px">
+          <button type="button" id="vpTest">▶ Test Voice</button>
+          <button type="button" id="vpFullSet">Voice Settings</button>
+          <button type="button" id="vpClose" style="background:var(--blue);color:#fff">Done</button>
+        </div>`;
+
+      s.querySelector('#vpClose').onclick = closeSheet;
+      s.querySelector('#vpTest').onclick = () => {
+        const curCfg = N.getFishConfig();
+        const curV = (curCfg.voices || []).find(x => x.id === curCfg.voiceId);
+        const hi = curV && /hi/i.test(curV.lang || '');
+        const sample = hi
+          ? `Namaste ${userName()}! Main ${curCfg.voiceName} ki awaaz mein Echoo se bol raha hoon.`
+          : `Hello ${userName()}! I am speaking as ${curCfg.voiceName} using Fish Audio free tier.`;
+        toast('Playing sample…');
+        talk(sample, () => {});
+      };
+      s.querySelector('#vpFullSet').onclick = () => {
+        closeSheet();
+        if (fromLive) stopLive();
+        setTimeout(() => openSub('voice'), 180);
+      };
+      if (s.querySelector('#vpClearSearch')) {
+        s.querySelector('#vpClearSearch').onclick = () => { liveResults = null; paintSheet(s); };
+      }
+      s.querySelectorAll('[data-vcat]').forEach(b => b.onclick = () => {
+        liveResults = null;
+        curCat = b.dataset.vcat;
+        paintSheet(s);
+      });
+
+      const runSearch = async () => {
+        const q = (s.querySelector('#vpSearchIn')?.value || '').trim();
+        if (!q) { liveResults = null; paintSheet(s); return; }
+        searching = true;
+        paintSheet(s);
+        const res = await N.searchFishVoices(q, '');
+        searching = false;
+        if (res.error) toast(res.error);
+        liveResults = res.voices || [];
+        paintSheet(s);
+        if (s.querySelector('#vpSearchIn')) s.querySelector('#vpSearchIn').value = q;
+      };
+      s.querySelector('#vpSearchGo').onclick = runSearch;
+      s.querySelector('#vpSearchIn').onkeydown = e => { if (e.key === 'Enter') runSearch(); };
+
+      bindVoiceListEvents(s, cfg, () => {
+        liveResults = null;
+        paintSheet(s);
+      });
+    };
+
+    openSheet('', paintSheet);
+  };
+
+  // Add Voice Switcher + Retry directly into long-press #msgMenu on assistant bubbles
+  const _origShowMsgMenu = showMsgMenu;
+  showMsgMenu = function (d, x, y) {
+    const role = d.classList.contains('user') ? 'user' : 'assistant';
+    if (role === 'user') return _origShowMsgMenu(d, x, y);
+    const cfg = N.getFishConfig();
+    const menu = $('msgMenu');
+    const items = [
+      ['copy', 'Copy', () => doMsgAction('copy', d, role)],
+      ['retry', 'Retry', () => doMsgAction('retry', d, role)],
+      ['spk', 'Voice: ' + (cfg.voiceName || 'Oggy'), () => openVoicePickerSheet(false)]
+    ];
+    menu.innerHTML = items.map(([ic, lbl], i) => `<button class="mi" data-mi="${i}">${svg(ic)}${esc(lbl)}</button>`).join('');
+    menu.classList.add('show');
+    const w = 210, h = items.length * 46 + 16;
+    menu.style.left = Math.max(10, Math.min(innerWidth - w - 10, x)) + 'px';
+    menu.style.top = Math.max(10, Math.min(innerHeight - h - 10, y > innerHeight / 2 ? y - h - 8 : y + 8)) + 'px';
+    menu.querySelectorAll('.mi').forEach(b => b.onclick = e => {
+      e.stopPropagation();
+      hideMsgMenu();
+      items[+b.dataset.mi][2]();
+    });
+  };
+
+  /* ---------- 13. Settings: Antigravity, Fish.audio Voice, Font, Notifications, Storage, About, Logout ---------- */
   ROW.antigravity = ['Antigravity Account', '<circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/>', () => {
     const a = N.getAuthState();
     return a.isLoggedIn ? (a.email || 'Connected') : 'Sign in';
+  }];
+
+  ROW.voice = ['AI Voice (Fish.audio)', '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/>', () => {
+    const cfg = N.getFishConfig();
+    if (!cfg.enabled || cfg.voiceId === 'android_offline') return 'Device Offline';
+    return `${cfg.voiceName || 'Oggy (Hindi)'} · Free`;
   }];
 
   renderSettings = function (q = '') {
     q = q.toLowerCase();
     const R = k => `<button class="row ${k === 'logout' ? 'red' : ''}" data-k="${k}"><svg viewBox="0 0 24 24">${ROW[k][1]}</svg>${ROW[k][0]}<small>${esc(ROW[k][2]())}</small></button>`;
     const f = ks => ks.filter(k => !q || ROW[k][0].toLowerCase().includes(q));
-    const a = f(['antigravity', 'profile', 'color', 'font', 'phone', 'notif', 'storage', 'email', 'age', 'privacy', 'about']);
+    const a = f(['antigravity', 'voice', 'profile', 'color', 'font', 'phone', 'notif', 'storage', 'email', 'age', 'privacy', 'about']);
     const b = f(['logout']);
     $('setBody').innerHTML = (a.length ? `<div class="card">${a.map(R).join('')}</div>` : '')
       + (b.length ? `<div class="card">${b.map(R).join('')}</div>` : '')
@@ -4420,6 +4725,153 @@ openProject = function(id) {
 
   const _origOpenSub = openSub;
   openSub = function (k) {
+    if (k === 'voice') {
+      const b = $('subB');
+      $('subT').textContent = 'AI Voice · Fish.audio';
+      let curCat = 'All';
+      let searchList = null;
+      let statusReport = null;
+
+      const paintVoicePage = () => {
+        const cfg = N.getFishConfig();
+        const cats = voiceCatList(cfg.voices);
+        const list = searchList !== null
+          ? searchList
+          : (curCat === 'All' ? (cfg.voices || []) : (cfg.voices || []).filter(v => v.category === curCat));
+
+        b.innerHTML = `
+          <div class="ag-card">
+            <div class="ag-row">
+              <div class="ag-meta">
+                <b>${esc(cfg.voiceName || 'Oggy (Hindi)')}</b>
+                <small>${esc(cfg.lastStatusNote || 'Free Engine Active (s3-pro-free)')}</small>
+              </div>
+              <span class="ag-pill">\$0.00 Free</span>
+            </div>
+            ${statusReport ? `<div class="ag-mono" style="margin-top:8px">${esc(statusReport.freeStatus || '')}<br>${esc(statusReport.creditText || '')}</div>` : ''}
+          </div>
+
+          <div class="card">
+            <button class="row" id="fvEnable">
+              ${svg(ROW.voice[1])}
+              <div style="flex:1">Use Fish.audio Cloud Voices<div class="muted" style="font-size:12px">Applies to Play button &amp; Live Conversation</div></div>
+              <span class="sw ${cfg.enabled ? 'on' : ''}"></span>
+            </button>
+            <button class="row" id="fvStatus">
+              ${svg('bulb')}
+              <div style="flex:1">Check Credits &amp; Free Engine<div class="muted" style="font-size:12px">Verify s3-pro-free &amp; s2.1-pro-free health</div></div>
+              <small>Check</small>
+            </button>
+          </div>
+
+          <div class="sec">Free TTS Model (Auto-fallback enabled)</div>
+          <div class="card">
+            <button class="row ${cfg.model === 's3-pro-free' ? 'sel' : ''}" data-fmod="s3-pro-free">
+              <div style="flex:1"><b>s3-pro-free</b> <span class="muted" style="font-size:12px">Recommended · Latest S3 Pro (\$0)</span></div>
+              ${svg('ok', 'class="ck"')}
+            </button>
+            <button class="row ${cfg.model === 's2.1-pro-free' ? 'sel' : ''}" data-fmod="s2.1-pro-free">
+              <div style="flex:1"><b>s2.1-pro-free</b> <span class="muted" style="font-size:12px">S2.1 Pro Free Fallback (\$0)</span></div>
+              ${svg('ok', 'class="ck"')}
+            </button>
+          </div>
+
+          <button class="bigbtn" id="fvTestBtn">▶ Test Selected Voice (${esc(cfg.voiceName || 'Oggy')})</button>
+
+          <div class="sec">Hindi Heroes, Cartoon &amp; AI Voices</div>
+          <div style="display:flex;gap:6px;margin-bottom:8px">
+            <input class="fld" id="fvSearchIn" placeholder="Search live on Fish.audio (e.g. arijit, punjabi, robot)…" style="flex:1;margin:0" autocomplete="off">
+            <select class="fld" id="fvSearchLang" style="width:78px;margin:0;padding:0 8px">
+              <option value="">All</option>
+              <option value="hi" selected>Hindi</option>
+              <option value="en">Eng</option>
+            </select>
+            <button class="pill" id="fvSearchBtn">Find</button>
+          </div>
+          <div class="voice-tabs">
+            ${searchList !== null ? '<button type="button" class="pill on" id="fvBackCurated">← Curated</button>' : ''}
+            ${cats.map(c => `<button type="button" class="pill ${searchList === null && curCat === c ? 'on' : ''}" data-vcat="${esc(c)}">${esc(c)}</button>`).join('')}
+          </div>
+          <div class="voice-list" style="max-height:360px">
+            ${list.length ? list.map(v => `
+              <button type="button" class="voice-card ${v.id === cfg.voiceId ? 'sel' : ''}" data-vid="${esc(v.id)}" data-vname="${esc(v.name)}">
+                <div class="voice-meta">
+                  <b>${esc(v.name)}</b>
+                  <small>${esc(v.desc || v.category || '')}</small>
+                </div>
+                <span class="voice-badge">${esc((v.lang || 'multi').toUpperCase())}</span>
+              </button>
+            `).join('') : '<div class="hint">No voices found for this filter.</div>'}
+          </div>
+
+          <div class="sec" style="margin-top:14px">Fish.audio API Key</div>
+          <div class="card" style="padding:12px">
+            <input class="fld" id="fvKeyIn" value="${esc(cfg.apiKey || '')}" placeholder="sk-fish-..." autocomplete="off" style="margin-bottom:8px">
+            <button class="bigbtn ghost" id="fvSaveKey" style="margin:0">Save API Key</button>
+          </div>
+          <p class="hint">Echoo locks TTS to <b>s3-pro-free</b> &amp; <b>s2.1-pro-free</b> with MP3 caching and automatic Android offline fallback so your balance stays safe.</p>
+        `;
+
+        $('fvEnable').onclick = () => {
+          N.setFishSettings(!cfg.enabled, cfg.model, '');
+          paintVoicePage();
+          toast(!cfg.enabled ? 'Fish.audio cloud voices enabled' : 'Using Android offline TTS');
+        };
+        $('fvStatus').onclick = async () => {
+          toast('Checking Fish.audio free models & wallet…');
+          statusReport = await N.checkFishStatus();
+          paintVoicePage();
+        };
+        b.querySelectorAll('[data-fmod]').forEach(btn => btn.onclick = () => {
+          N.setFishSettings(cfg.enabled, btn.dataset.fmod, '');
+          paintVoicePage();
+          toast('TTS Model: ' + btn.dataset.fmod);
+        });
+        $('fvTestBtn').onclick = () => {
+          const curV = (cfg.voices || []).find(x => x.id === cfg.voiceId);
+          const hi = curV && /hi/i.test(curV.lang || '');
+          const sample = hi
+            ? `Namaste ${userName()}! Main ${cfg.voiceName} ki awaaz mein bol raha hoon, Echoo bilkul free model par chal raha hai.`
+            : `Hello ${userName()}! This is ${cfg.voiceName} speaking cleanly on Fish Audio free tier.`;
+          toast('Synthesizing sample…');
+          talk(sample, () => {});
+        };
+        if ($('fvBackCurated')) $('fvBackCurated').onclick = () => { searchList = null; paintVoicePage(); };
+        b.querySelectorAll('[data-vcat]').forEach(tab => tab.onclick = () => {
+          searchList = null;
+          curCat = tab.dataset.vcat;
+          paintVoicePage();
+        });
+        const doSearch = async () => {
+          const q = ($('fvSearchIn')?.value || '').trim();
+          const lang = $('fvSearchLang')?.value || '';
+          if (!q && !lang) { searchList = null; paintVoicePage(); return; }
+          toast('Searching Fish.audio library…');
+          const res = await N.searchFishVoices(q, lang);
+          if (res.error) toast(res.error);
+          searchList = res.voices || [];
+          paintVoicePage();
+          if ($('fvSearchIn')) $('fvSearchIn').value = q;
+        };
+        $('fvSearchBtn').onclick = doSearch;
+        $('fvSearchIn').onkeydown = e => { if (e.key === 'Enter') doSearch(); };
+        $('fvSaveKey').onclick = () => {
+          const newKey = ($('fvKeyIn')?.value || '').trim();
+          if (!newKey) return toast('Enter a valid Fish.audio API key');
+          N.setFishSettings(cfg.enabled, cfg.model, newKey);
+          toast('Fish.audio API key saved');
+          paintVoicePage();
+        };
+        bindVoiceListEvents(b, cfg, () => {
+          searchList = null;
+          paintVoicePage();
+        });
+      };
+
+      paintVoicePage();
+      openPage($('pgSub'));
+      return;
+    }
     if (k === 'font') {
       const b = $('subB');
       $('subT').textContent = ROW.font[0];
