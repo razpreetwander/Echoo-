@@ -239,7 +239,7 @@ class AntigravityCloudCodeService(
                 Log.w(TAG, "loadCodeAssist error on $endpoint: ${e.message}")
             }
         }
-        if (lastErr != null) Result.failure(lastErr) else Result.success(DEFAULT_PROJECT_ID to "pro")
+        lastErr?.let { Result.failure(it) } ?: Result.success(DEFAULT_PROJECT_ID to "pro")
     }
 
     suspend fun fetchAvailableModels(token: String, projectId: String?): Result<ModelsPayload> = withContext(Dispatchers.IO) {
