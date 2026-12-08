@@ -1,0 +1,291 @@
+package com.echoo.app.nativefeatures
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.util.Log
+import org.json.JSONObject
+import java.util.Locale
+import java.util.UUID
+
+/**
+ * Native Android SpeechRecognizer + TextToSpeech controller for Echoo WebView UI
+ * (dictation waveform, Live Conversation mode, and message Read Aloud).
+ */
+class NativeVoiceController(
+    context: Context,
+    private val emitEvent: (String, JSONObject) -> Unit
+) {
+    companion object {
+        private const val TAG = "EchooVoice"
+    }
+
+    private val appContext = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private var recognizer: SpeechRecognizer? = null
+    @Volatile
+    private var sttActive = false
+    @Volatile
+    private var sttContinuous = true
+    @Volatile
+    private var sttLanguage = "en-IN"
+    @Volatile
+    private var lastPartial = ""
+
+    private var tts: TextToSpeech? = null
+    @Volatile
+    private var ttsReady = false
+    private var pendingSpeakText: String? = null
+    private var pendingUtteranceId: String? = null
+
+    fun startListening(language: String = "en-IN", continuous: Boolean = true) {
+        sttLanguage = language.ifBlank { "en-IN" }
+        sttContinuous = continuous
+        sttActive = true
+        lastPartial = ""
+        mainHandler.post { beginListening() }
+    }
+
+    fun stopListening() {
+        val leftover = lastPartial
+        lastPartial = ""
+        sttActive = false
+        mainHandler.post { destroyRecognizer() }
+        if (leftover.isNotBlank()) {
+            emitEvent("sttFinal", JSONObject().put("text", leftover))
+        }
+        emitEvent("sttStopped", JSONObject())
+    }
+
+    fun cancelListening() {
+        lastPartial = ""
+        sttActive = false
+        mainHandler.post { destroyRecognizer() }
+        emitEvent("sttStopped", JSONObject())
+    }
+
+    fun speak(text: String, language: String = "en-IN") {
+        val clean = cleanForSpeech(text)
+        if (clean.isBlank()) {
+            emitEvent("ttsDone", JSONObject())
+            return
+        }
+        mainHandler.post {
+            val utteranceId = UUID.randomUUID().toString()
+            pendingUtteranceId = utteranceId
+            val engine = tts
+            if (engine == null) {
+                pendingSpeakText = clean
+                tts = TextToSpeech(appContext) { status ->
+                    ttsReady = status == TextToSpeech.SUCCESS
+                    if (ttsReady) {
+                        configureTtsListener()
+                        tts?.language = parseLocale(language)
+                        val pending = pendingSpeakText
+                        pendingSpeakText = null
+                        if (!pending.isNullOrBlank()) {
+                            speakChunked(pending, pendingUtteranceId ?: utteranceId)
+                        }
+                    } else {
+                        pendingSpeakText = null
+                        emitEvent("ttsDone", JSONObject().put("error", "TTS unavailable"))
+                    }
+                }
+            } else if (!ttsReady) {
+                pendingSpeakText = clean
+            } else {
+                engine.language = parseLocale(language)
+                speakChunked(clean, utteranceId)
+            }
+        }
+    }
+
+    fun stopSpeaking() {
+        mainHandler.post {
+            pendingSpeakText = null
+            pendingUtteranceId = null
+            runCatching { tts?.stop() }
+        }
+    }
+
+    fun destroy() {
+        sttActive = false
+        mainHandler.post {
+            destroyRecognizer()
+            runCatching {
+                tts?.stop()
+                tts?.shutdown()
+            }
+            tts = null
+            ttsReady = false
+        }
+    }
+
+    private fun beginListening() {
+        if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
+            sttActive = false
+            emitEvent("sttError", JSONObject().put("message", "Google speech service not available on this device"))
+            return
+        }
+        destroyRecognizer()
+        try {
+            recognizer = SpeechRecognizer.createSpeechRecognizer(appContext).apply {
+                setRecognitionListener(recognitionListener)
+            }
+            listenOnce()
+        } catch (e: Exception) {
+            sttActive = false
+            emitEvent("sttError", JSONObject().put("message", e.message ?: "Speech init failed"))
+        }
+    }
+
+    private fun listenOnce() {
+        if (!sttActive) return
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, sttLanguage)
+            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, appContext.packageName)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+        runCatching { recognizer?.startListening(intent) }.onFailure {
+            Log.w(TAG, "startListening failed: ${it.message}")
+        }
+    }
+
+    private fun destroyRecognizer() {
+        runCatching { recognizer?.cancel() }
+        runCatching { recognizer?.destroy() }
+        recognizer = null
+    }
+
+    private val recognitionListener = object : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) {
+            emitEvent("sttReady", JSONObject())
+        }
+
+        override fun onBeginningOfSpeech() {}
+
+        override fun onRmsChanged(rmsdB: Float) {
+            val level = ((rmsdB + 2f) / 12f).coerceIn(0.05f, 1f)
+            emitEvent("sttLevel", JSONObject().put("level", level.toDouble()))
+        }
+
+        override fun onBufferReceived(buffer: ByteArray?) {}
+        override fun onEndOfSpeech() {}
+        override fun onEvent(eventType: Int, params: Bundle?) {}
+
+        override fun onPartialResults(partialResults: Bundle?) {
+            val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+            if (text.isNotBlank()) {
+                lastPartial = text
+                emitEvent("sttPartial", JSONObject().put("text", text))
+            }
+        }
+
+        override fun onResults(results: Bundle?) {
+            val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                .ifBlank { lastPartial }
+            lastPartial = ""
+            if (text.isNotBlank()) {
+                emitEvent("sttFinal", JSONObject().put("text", text))
+            }
+            if (sttActive && sttContinuous) {
+                mainHandler.postDelayed({ listenOnce() }, 180L)
+            } else {
+                sttActive = false
+                emitEvent("sttStopped", JSONObject())
+            }
+        }
+
+        override fun onError(error: Int) {
+            if (!sttActive) return
+            when (error) {
+                SpeechRecognizer.ERROR_NO_MATCH,
+                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
+                    val text = lastPartial
+                    lastPartial = ""
+                    if (text.isNotBlank()) {
+                        emitEvent("sttFinal", JSONObject().put("text", text))
+                    }
+                    if (sttContinuous) {
+                        mainHandler.postDelayed({ listenOnce() }, 250L)
+                    } else {
+                        sttActive = false
+                        emitEvent("sttStopped", JSONObject())
+                    }
+                }
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
+                    sttActive = false
+                    emitEvent("sttError", JSONObject().put("message", "Microphone permission denied"))
+                }
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
+                    mainHandler.postDelayed({ if (sttActive) beginListening() }, 500L)
+                }
+                else -> {
+                    if (sttContinuous) {
+                        mainHandler.postDelayed({ if (sttActive) beginListening() }, 700L)
+                    } else {
+                        sttActive = false
+                        emitEvent("sttError", JSONObject().put("message", "Speech recognition error ($error)"))
+                    }
+                }
+            }
+        }
+    }
+
+    private fun configureTtsListener() {
+        tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {}
+            override fun onDone(utteranceId: String?) {
+                if (utteranceId == pendingUtteranceId) {
+                    emitEvent("ttsDone", JSONObject())
+                }
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) {
+                if (utteranceId == pendingUtteranceId) {
+                    emitEvent("ttsDone", JSONObject().put("error", "TTS playback error"))
+                }
+            }
+        })
+    }
+
+    private fun speakChunked(clean: String, utteranceId: String) {
+        val engine = tts ?: return
+        val maxLen = TextToSpeech.getMaxSpeechInputLength().coerceAtMost(3500)
+        if (clean.length <= maxLen) {
+            engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+            return
+        }
+        val chunks = clean.chunked(maxLen)
+        chunks.forEachIndexed { idx, part ->
+            val mode = if (idx == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+            val id = if (idx == chunks.lastIndex) utteranceId else "part_$idx"
+            engine.speak(part, mode, null, id)
+        }
+    }
+
+    private fun parseLocale(lang: String): Locale {
+        val parts = lang.split('-', '_')
+        return if (parts.size >= 2) Locale(parts[0], parts[1]) else Locale(parts[0].ifBlank { "en" })
+    }
+
+    private fun cleanForSpeech(text: String): String {
+        return text
+            .replace(Regex("```[\\s\\S]*?```"), " code block omitted. ")
+            .replace(Regex("[*_`#>]+"), "")
+            .replace(Regex("https?://\\S+"), " link ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+}
