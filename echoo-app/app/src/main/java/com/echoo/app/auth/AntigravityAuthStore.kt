@@ -11,13 +11,17 @@ data class AntigravityAuthState(
     val email: String = "",
     val name: String = "",
     val picture: String = "",
-    val projectId: String = "rising-fact-p41fc",
+    val projectId: String = "",
     val tier: String = "",
+    val endpointUrl: String = "",
     val selectedModelId: String = "",
     val isListeningForCallback: Boolean = false,
     val isSigningIn: Boolean = false,
     val pendingAuthUrl: String = "",
-    val authError: String = ""
+    val authError: String = "",
+    val validationUrl: String = "",
+    val validationReason: String = "",
+    val authStep: String = ""
 )
 
 class AntigravityAuthStore(context: Context) {
@@ -50,12 +54,16 @@ class AntigravityAuthStore(context: Context) {
         set(value) = prefs.edit().putString(KEY_PICTURE, value).apply()
 
     var projectId: String
-        get() = (prefs.getString(KEY_PROJECT_ID, DEFAULT_PROJECT_ID) ?: DEFAULT_PROJECT_ID).ifBlank { DEFAULT_PROJECT_ID }
-        set(value) = prefs.edit().putString(KEY_PROJECT_ID, value.ifBlank { DEFAULT_PROJECT_ID }).apply()
+        get() = (prefs.getString(KEY_PROJECT_ID, "") ?: "").let { if (it == LEGACY_BLOCKED_PROJECT_ID) "" else it }
+        set(value) = prefs.edit().putString(KEY_PROJECT_ID, value.trim()).apply()
 
     var tier: String
         get() = prefs.getString(KEY_TIER, "") ?: ""
         set(value) = prefs.edit().putString(KEY_TIER, value).apply()
+
+    var endpointUrl: String
+        get() = prefs.getString(KEY_ENDPOINT_URL, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_ENDPOINT_URL, value).apply()
 
     var selectedModelId: String
         get() = prefs.getString(KEY_SELECTED_MODEL, "") ?: ""
@@ -64,6 +72,18 @@ class AntigravityAuthStore(context: Context) {
     var cachedModelsJson: String
         get() = prefs.getString(KEY_CACHED_MODELS, "") ?: ""
         set(value) = prefs.edit().putString(KEY_CACHED_MODELS, value).apply()
+
+    var validationUrl: String
+        get() = prefs.getString(KEY_VALIDATION_URL, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_VALIDATION_URL, value).apply()
+
+    var validationReason: String
+        get() = prefs.getString(KEY_VALIDATION_REASON, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_VALIDATION_REASON, value).apply()
+
+    var authStep: String
+        get() = prefs.getString(KEY_AUTH_STEP, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_AUTH_STEP, value).apply()
 
     val isLoggedIn: Boolean
         get() = accessToken.isNotBlank() || refreshToken.isNotBlank()
@@ -90,10 +110,26 @@ class AntigravityAuthStore(context: Context) {
             .apply()
     }
 
-    fun saveProjectInfo(projectId: String, tier: String) {
+    fun saveProjectInfo(projectId: String, tier: String, endpointUrl: String = this.endpointUrl) {
         prefs.edit()
-            .putString(KEY_PROJECT_ID, projectId.ifBlank { DEFAULT_PROJECT_ID })
+            .putString(KEY_PROJECT_ID, projectId.trim())
             .putString(KEY_TIER, tier)
+            .putString(KEY_ENDPOINT_URL, endpointUrl.trim())
+            .apply()
+    }
+
+    fun saveValidationState(step: String, url: String = "", reason: String = "") {
+        prefs.edit()
+            .putString(KEY_AUTH_STEP, step)
+            .putString(KEY_VALIDATION_URL, url)
+            .putString(KEY_VALIDATION_REASON, reason)
+            .apply()
+    }
+
+    fun clearValidationState() {
+        prefs.edit()
+            .remove(KEY_VALIDATION_URL)
+            .remove(KEY_VALIDATION_REASON)
             .apply()
     }
 
@@ -107,7 +143,11 @@ class AntigravityAuthStore(context: Context) {
             .remove(KEY_PICTURE)
             .remove(KEY_PROJECT_ID)
             .remove(KEY_TIER)
+            .remove(KEY_ENDPOINT_URL)
             .remove(KEY_CACHED_MODELS)
+            .remove(KEY_VALIDATION_URL)
+            .remove(KEY_VALIDATION_REASON)
+            .remove(KEY_AUTH_STEP)
             .apply()
     }
 
@@ -124,11 +164,15 @@ class AntigravityAuthStore(context: Context) {
             picture = pictureUrl,
             projectId = projectId,
             tier = tier,
+            endpointUrl = endpointUrl,
             selectedModelId = selectedModelId,
             isListeningForCallback = isListeningForCallback,
             isSigningIn = isSigningIn,
             pendingAuthUrl = pendingAuthUrl,
-            authError = authError
+            authError = authError,
+            validationUrl = validationUrl,
+            validationReason = validationReason,
+            authStep = authStep
         )
     }
 
@@ -151,8 +195,13 @@ class AntigravityAuthStore(context: Context) {
         private const val KEY_PICTURE = "picture_url"
         private const val KEY_PROJECT_ID = "project_id"
         private const val KEY_TIER = "tier"
+        private const val KEY_ENDPOINT_URL = "endpoint_url"
         private const val KEY_SELECTED_MODEL = "selected_model_id"
         private const val KEY_CACHED_MODELS = "cached_models_json"
-        const val DEFAULT_PROJECT_ID = "rising-fact-p41fc"
+        private const val KEY_VALIDATION_URL = "validation_url"
+        private const val KEY_VALIDATION_REASON = "validation_reason"
+        private const val KEY_AUTH_STEP = "auth_step"
+        private const val LEGACY_BLOCKED_PROJECT_ID = "rising-fact-p41fc"
+        const val DEFAULT_PROJECT_ID = ""
     }
 }

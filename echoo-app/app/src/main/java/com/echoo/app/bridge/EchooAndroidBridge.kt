@@ -131,7 +131,7 @@ class EchooAndroidBridge(
     @JavascriptInterface
     fun getCachedModelsJson(): String {
         val cached = authStore.cachedModelsJson
-        if (cached.isNotBlank() && !cached.contains("\"schemaVersion\":3")) {
+        if (cached.isNotBlank() && !cached.contains("\"schemaVersion\":4")) {
             authStore.cachedModelsJson = ""
             return ""
         }
@@ -151,6 +151,7 @@ class EchooAndroidBridge(
     @JavascriptInterface
     fun startGoogleLogin() {
         lastAuthError = ""
+        authStore.saveValidationState("oauth", "", "")
         val pkce = oauthManager.generatePkce()
         pendingPkceVerifier = pkce.codeVerifier
         pendingAuthUrl = pkce.authUrl
@@ -182,6 +183,29 @@ class EchooAndroidBridge(
     }
 
     @JavascriptInterface
+    fun openValidationUrl() {
+        val url = authStore.validationUrl.ifBlank { "https://accounts.google.com" }
+        webView.post { launchBrowser(url) }
+    }
+
+    @JavascriptInterface
+    fun verifyAntigravityAccess() {
+        if (!authStore.isLoggedIn) {
+            startGoogleLogin()
+            return
+        }
+        scope.launch {
+            val token = getValidAccessToken(forceRefresh = false)
+            if (token.isNullOrBlank()) {
+                lastAuthError = "Authentication token missing. Sign in again."
+                pushAuthState()
+                return@launch
+            }
+            finalizeAntigravitySession(token)
+        }
+    }
+
+    @JavascriptInterface
     fun cancelGoogleLogin() {
         callbackServerJob?.cancel()
         callbackServerJob = null
@@ -190,6 +214,7 @@ class EchooAndroidBridge(
         pendingAuthUrl = ""
         isSigningIn = false
         lastAuthError = ""
+        if (!authStore.isLoggedIn) authStore.authStep = ""
         pushAuthState()
     }
 
@@ -225,6 +250,8 @@ class EchooAndroidBridge(
 
     private fun applyDirectAccessToken(token: String) {
         isSigningIn = true
+        lastAuthError = ""
+        authStore.saveValidationState("onboarding", "", "")
         pushAuthState()
         scope.launch {
             try {
@@ -235,16 +262,8 @@ class EchooAndroidBridge(
                     name = userRes?.name ?: "",
                     pictureUrl = userRes?.picture ?: ""
                 )
-                val assistRes = cloudCode.loadCodeAssist(token)
-                if (assistRes.isSuccess) {
-                    val (proj, tier) = assistRes.getOrThrow()
-                    authStore.saveProjectInfo(proj, tier)
-                }
-                isSigningIn = false
                 pendingAuthUrl = ""
-                lastAuthError = ""
-                pushAuthState()
-                fetchModelsInternal(forceRefresh = true)
+                finalizeAntigravitySession(token)
             } catch (e: Exception) {
                 isSigningIn = false
                 lastAuthError = e.message ?: "Failed applying access token"
@@ -264,6 +283,7 @@ class EchooAndroidBridge(
 
         isSigningIn = true
         lastAuthError = ""
+        authStore.saveValidationState("oauth", "", "")
         pushAuthState()
 
         scope.launch {
@@ -290,25 +310,73 @@ class EchooAndroidBridge(
                     pictureUrl = user?.picture ?: ""
                 )
 
-                val assistRes = cloudCode.loadCodeAssist(tokenData.access_token)
-                if (assistRes.isSuccess) {
-                    val (proj, tier) = assistRes.getOrThrow()
-                    authStore.saveProjectInfo(proj, tier)
-                }
-
                 pendingPkceVerifier = null
                 pendingAuthUrl = ""
-                isSigningIn = false
-                lastAuthError = ""
                 oauthManager.stopLocalCallbackServer()
-                pushAuthState()
-                fetchModelsInternal(forceRefresh = true)
+                finalizeAntigravitySession(tokenData.access_token)
             } else {
                 isSigningIn = false
+                authStore.saveValidationState("oauth", "", "")
                 lastAuthError = tokenRes?.exceptionOrNull()?.message ?: "Google token exchange failed"
                 pushAuthState()
             }
         }
+    }
+
+    private suspend fun finalizeAntigravitySession(initialToken: String) {
+        var token = initialToken
+        isSigningIn = true
+        lastAuthError = ""
+        authStore.saveValidationState("onboarding", "", "")
+        pushAuthState()
+
+        // Step 2: CloudCode Onboarding (loadCodeAssist + onboardUser)
+        val onboardRes = cloudCode.loadAndOnboard(token, authStore.projectId)
+        onboardRes.onSuccess { res ->
+            authStore.saveProjectInfo(res.projectId, res.tier, res.endpointUrl)
+            if (res.validationUrl.isNotBlank() || res.validationReason == "VALIDATION_REQUIRED") {
+                authStore.saveValidationState("needs_verification", res.validationUrl, res.validationReason)
+                lastAuthError = "Verify your Google account to unlock CloudCode generation."
+            }
+        }.onFailure { err ->
+            if (err is HttpStatusException && (err.validationUrl.isNotBlank() || err.reason == "VALIDATION_REQUIRED" || err.code == 403)) {
+                authStore.saveValidationState("needs_verification", err.validationUrl, err.reason.ifBlank { "VALIDATION_REQUIRED" })
+                lastAuthError = err.message
+                isSigningIn = false
+                pushAuthState()
+                return
+            }
+            Log.w(TAG, "Onboarding step warning: ${err.message}")
+        }
+
+        // Step 3: Live Model Catalog & Account Verification Probe
+        authStore.saveValidationState("verifying", authStore.validationUrl, authStore.validationReason)
+        pushAuthState()
+
+        fetchModelsInternal(forceRefresh = true)
+
+        val probeModel = authStore.selectedModelId.ifBlank { "gemini-2.5-flash" }
+        val verifyRes = cloudCode.verifyAccountAccess(token, authStore.projectId, authStore.endpointUrl, probeModel)
+        verifyRes.onSuccess { vr ->
+            if (vr.verified) {
+                authStore.saveValidationState("verified", "", "")
+                lastAuthError = ""
+            } else if (vr.needsValidation) {
+                authStore.saveValidationState("needs_verification", vr.validationUrl, vr.reason.ifBlank { "VALIDATION_REQUIRED" })
+                lastAuthError = vr.message.ifBlank { "Google account verification required." }
+            }
+        }.onFailure { err ->
+            if (err is HttpStatusException && (err.validationUrl.isNotBlank() || err.reason == "VALIDATION_REQUIRED")) {
+                authStore.saveValidationState("needs_verification", err.validationUrl, err.reason.ifBlank { "VALIDATION_REQUIRED" })
+                lastAuthError = err.message
+            } else if (authStore.validationUrl.isBlank()) {
+                // Non-403 transient probe errors should not lock the user out if models loaded cleanly
+                authStore.saveValidationState("verified", "", "")
+            }
+        }
+
+        isSigningIn = false
+        pushAuthState()
     }
 
     @JavascriptInterface
@@ -364,30 +432,33 @@ class EchooAndroidBridge(
             return
         }
 
-        if (authStore.tier.isBlank() || forceRefresh) {
-            val assist = cloudCode.loadCodeAssist(token)
+        if (authStore.tier.isBlank() || authStore.projectId.isBlank() || forceRefresh) {
+            val assist = cloudCode.loadAndOnboard(token, authStore.projectId)
             if (assist.isFailure && assist.exceptionOrNull().let { it is HttpStatusException && it.code == 401 }) {
                 val fresh = getValidAccessToken(forceRefresh = true)
                 if (!fresh.isNullOrBlank()) {
                     token = fresh
-                    cloudCode.loadCodeAssist(fresh).getOrNull()?.let { (proj, tier) ->
-                        authStore.saveProjectInfo(proj, tier)
+                    cloudCode.loadAndOnboard(fresh, authStore.projectId).getOrNull()?.let { res ->
+                        authStore.saveProjectInfo(res.projectId, res.tier, res.endpointUrl)
                         pushAuthState()
                     }
                 }
             } else {
-                assist.getOrNull()?.let { (proj, tier) ->
-                    authStore.saveProjectInfo(proj, tier)
+                assist.getOrNull()?.let { res ->
+                    authStore.saveProjectInfo(res.projectId, res.tier, res.endpointUrl)
+                    if (res.validationUrl.isNotBlank() || res.validationReason == "VALIDATION_REQUIRED") {
+                        authStore.saveValidationState("needs_verification", res.validationUrl, res.validationReason)
+                    }
                     pushAuthState()
                 }
             }
         }
 
-        var modelsRes = cloudCode.fetchAvailableModels(token, authStore.projectId)
+        var modelsRes = cloudCode.fetchAvailableModels(token, authStore.projectId, authStore.endpointUrl)
         if (modelsRes.isFailure && modelsRes.exceptionOrNull().let { it is HttpStatusException && it.code == 401 }) {
             val fresh = getValidAccessToken(forceRefresh = true)
             if (!fresh.isNullOrBlank()) {
-                modelsRes = cloudCode.fetchAvailableModels(fresh, authStore.projectId)
+                modelsRes = cloudCode.fetchAvailableModels(fresh, authStore.projectId, authStore.endpointUrl)
             }
         }
 
@@ -404,7 +475,17 @@ class EchooAndroidBridge(
             authStore.cachedModelsJson = encoded
             emitToJs("onModelsUpdated", encoded)
         }.onFailure { err ->
-            val errObj = JSONObject().put("error", err.message ?: "Failed to fetch models").toString()
+            val httpErr = err as? HttpStatusException
+            if (httpErr != null && (httpErr.validationUrl.isNotBlank() || httpErr.reason == "VALIDATION_REQUIRED")) {
+                authStore.saveValidationState("needs_verification", httpErr.validationUrl, httpErr.reason)
+                lastAuthError = httpErr.message
+                pushAuthState()
+            }
+            val errObj = JSONObject()
+                .put("error", err.message ?: "Failed to fetch models")
+                .put("reason", httpErr?.reason.orEmpty())
+                .put("validationUrl", httpErr?.validationUrl.orEmpty())
+                .toString()
             emitToJs("onModelsUpdated", errObj)
         }
     }
@@ -512,6 +593,14 @@ class EchooAndroidBridge(
                 return@launch
             }
 
+            val fallbackReqModelId = req.optString("requestModelId").trim()
+            if (authStore.projectId.isBlank()) {
+                cloudCode.loadAndOnboard(token, "").onSuccess { res ->
+                    authStore.saveProjectInfo(res.projectId, res.tier, res.endpointUrl)
+                    pushAuthState()
+                }
+            }
+
             authStore.selectedModelId = modelId
             cancelledRequests.remove(requestId)
 
@@ -529,6 +618,8 @@ class EchooAndroidBridge(
             var retriedWithoutTools = false
             var turn = 0
 
+            data class TurnErrInfo(val code: Int?, val message: String, val reason: String, val validationUrl: String)
+
             while (turn < maxTurns) {
                 if (cancelledRequests.remove(requestId)) {
                     emitStreamEvent(requestId, "done", JSONObject().put("durationMs", System.currentTimeMillis() - loopStartMs).put("cancelled", true))
@@ -537,12 +628,14 @@ class EchooAndroidBridge(
 
                 val currentToken = getValidAccessToken(forceRefresh = false) ?: token
                 var turnResult: StreamTurnResult? = null
-                var turnError: Pair<Int?, String>? = null
+                var turnError: TurnErrInfo? = null
 
                 cloudCode.streamGenerateTurn(
                     token = currentToken,
                     projectId = authStore.projectId,
+                    endpointUrl = authStore.endpointUrl,
                     modelId = modelId,
+                    fallbackRequestModelId = fallbackReqModelId,
                     sessionId = sessionId,
                     contents = contents.toList(),
                     deepThinking = deepThink,
@@ -566,8 +659,8 @@ class EchooAndroidBridge(
                     refreshTokenOn401 = {
                         runBlocking { getValidAccessToken(forceRefresh = true) }
                     },
-                    onError = { code, message ->
-                        turnError = code to message
+                    onError = { code, message, reason, validationUrl ->
+                        turnError = TurnErrInfo(code, message, reason, validationUrl)
                     }
                 )
                 activeCalls.remove(requestId)
@@ -579,17 +672,36 @@ class EchooAndroidBridge(
 
                 val err = turnError
                 if (err != null) {
-                    val errLower = err.second.lowercase()
-                    val canFallbackNoTools = !retriedWithoutTools && turn == 0 && useTools && err.first == 400 &&
+                    val errLower = err.message.lowercase()
+                    val canFallbackNoTools = !retriedWithoutTools && turn == 0 && useTools && err.code == 400 &&
                         (errLower.contains("tool") || errLower.contains("function"))
                     if (canFallbackNoTools) {
                         retriedWithoutTools = true
                         useTools = false
                         continue
                     }
-                    val msg = err.first?.let { "HTTP $it: ${err.second}" } ?: err.second
-                    emitStreamEvent(requestId, "error", JSONObject().put("message", msg).put("code", err.first ?: 0))
+                    if (err.reason == "VALIDATION_REQUIRED" || err.validationUrl.isNotBlank()) {
+                        authStore.saveValidationState("needs_verification", err.validationUrl, err.reason.ifBlank { "VALIDATION_REQUIRED" })
+                        lastAuthError = err.message
+                        pushAuthState()
+                    }
+                    val msg = err.code?.let { "HTTP $it: ${err.message}" } ?: err.message
+                    emitStreamEvent(
+                        requestId,
+                        "error",
+                        JSONObject()
+                            .put("message", msg)
+                            .put("code", err.code ?: 0)
+                            .put("reason", err.reason)
+                            .put("validationUrl", err.validationUrl)
+                    )
                     return@launch
+                }
+
+                if (authStore.authStep != "verified") {
+                    authStore.saveValidationState("verified", "", "")
+                    lastAuthError = ""
+                    pushAuthState()
                 }
 
                 val outcome = turnResult

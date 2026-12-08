@@ -512,7 +512,7 @@ body,button,input,textarea,select{font-family:var(--font)}
 .md-cta p{margin:0 0 10px;font-size:13px;color:var(--muted)}
 .md-cta .bigbtn{margin:0}
 
-/* Antigravity auth modal helpers */
+/* Antigravity auth modal helpers & 3-step verification wizard */
 .ag-card{padding:12px 14px;border:1px solid var(--line);border-radius:14px;background:var(--soft);margin-bottom:10px}
 .ag-row{display:flex;align-items:center;gap:10px}
 .ag-avatar{width:42px;height:42px;border-radius:50%;background:var(--blue);color:#fff;display:grid;place-items:center;font-weight:700;font-size:17px;background-size:cover;background-position:center;flex-shrink:0}
@@ -520,8 +520,32 @@ body,button,input,textarea,select{font-family:var(--font)}
 .ag-meta b{display:block;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ag-meta small{display:block;font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ag-pill{font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(27,158,75,.14);color:#1b9e4b}
+.ag-pill.warn{background:rgba(217,119,6,.16);color:#d97706}
 .ag-mono{font-family:ui-monospace,Menlo,monospace;font-size:11.5px;color:var(--muted);word-break:break-all;margin-top:6px}
 .ag-err{padding:9px 11px;border-radius:10px;background:rgba(229,72,77,.12);color:#e5484d;font-size:12.5px;margin:8px 0}
+.ag-steps{display:flex;flex-direction:column;gap:7px;margin:10px 0}
+.ag-step-item{display:flex;align-items:flex-start;gap:10px;padding:9px 11px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+.ag-step-item.done{border-color:rgba(27,158,75,.45);background:rgba(27,158,75,.06)}
+.ag-step-item.active{border-color:rgba(37,99,235,.55);background:rgba(37,99,235,.07)}
+.ag-step-item.warn{border-color:rgba(217,119,6,.6);background:rgba(217,119,6,.08)}
+.ag-step-num{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:11.5px;font-weight:800;flex-shrink:0;background:var(--soft);color:var(--muted);margin-top:1px}
+.ag-step-item.done .ag-step-num{background:#1b9e4b;color:#fff}
+.ag-step-item.active .ag-step-num{background:var(--blue);color:#fff}
+.ag-step-item.warn .ag-step-num{background:#d97706;color:#fff}
+.ag-step-body{flex:1;min-width:0}
+.ag-step-body b{display:block;font-size:13px;line-height:1.3}
+.ag-step-body small{display:block;font-size:11.5px;color:var(--muted);margin-top:2px;line-height:1.35}
+.mgrp-hdr{display:flex;align-items:center;justify-content:space-between;padding:8px 10px 4px;font-size:10.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.mcard{border:1px solid var(--line);border-radius:12px;padding:9px 10px;margin:3px 4px;background:var(--card);cursor:pointer;transition:border-color .15s,background .15s}
+.mcard.sel{border-color:var(--blue);background:rgba(37,99,235,.06)}
+.mcard-top{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.mcard-title{font-size:13.5px;font-weight:700;line-height:1.3;word-break:break-word}
+.mcard-sub{font-size:11.5px;color:var(--muted);margin-top:2px;line-height:1.35}
+.mtiers{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
+.mtier-btn{font-size:11.5px;font-weight:700;padding:4px 9px;border-radius:8px;border:1px solid var(--line);background:var(--soft);color:var(--fg);cursor:pointer}
+.mtier-btn.sel{background:var(--blue);border-color:var(--blue);color:#fff}
+.q-pills-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:5px}
+.q-win-chip{display:inline-flex;align-items:center;gap:5px;padding:4px 8px;border-radius:8px;background:var(--soft);border:1px solid var(--line);font-size:11.5px}
 
 /* Fullscreen in-app Live Preview overlay for WebView */
 .pv-overlay{position:fixed;inset:0;z-index:9600;background:var(--bg);display:none;flex-direction:column}
@@ -986,7 +1010,12 @@ html:not([data-theme="dark"]) .ag-err-card{color:#991b1b;background:rgba(239,68,
         h.onDone && h.onDone(d);
       } else if (ev.type === 'error') {
         activeStreams.delete(ev.requestId);
-        h.onError && h.onError(String(d.message || 'Antigravity stream error'), d.code || 0);
+        h.onError && h.onError(
+          String(d.message || 'Antigravity stream error'),
+          d.code || 0,
+          String(d.reason || ''),
+          String(d.validationUrl || '')
+        );
       }
     },
 
@@ -1079,8 +1108,8 @@ html:not([data-theme="dark"]) .ag-err-card{color:#991b1b;background:rgba(239,68,
     },
 
     onModelsChange(cb) {
-      modelListeners.add(cb);
-      return () => modelListeners.delete(cb);
+      modelsListeners.add(cb);
+      return () => modelsListeners.delete(cb);
     },
 
     onPermissionsChange(cb) {
@@ -1096,6 +1125,27 @@ html:not([data-theme="dark"]) .ag-err-card{color:#991b1b;background:rgba(239,68,
 
     reopenAuthUrl() {
       if (hasBridge()) global.AndroidBridge.reopenAuthUrl();
+    },
+
+    openValidationUrl(explicitUrl) {
+      const url = String(explicitUrl || cachedAuthState.validationUrl || '').trim();
+      global._agOpenedVerifyAt = Date.now();
+      if (url) {
+        this.openUrl(url);
+        return;
+      }
+      if (hasBridge() && global.AndroidBridge.openValidationUrl) {
+        global.AndroidBridge.openValidationUrl();
+      }
+    },
+
+    verifyAntigravityAccess() {
+      if (!hasBridge()) return;
+      if (global.AndroidBridge.verifyAntigravityAccess) {
+        global.AndroidBridge.verifyAntigravityAccess();
+      } else {
+        this.fetchModels(true);
+      }
     },
 
     cancelGoogleLogin() {
@@ -1121,6 +1171,7 @@ html:not([data-theme="dark"]) .ag-err-card{color:#991b1b;background:rgba(239,68,
     streamChat({
       sessionId,
       modelId,
+      requestModelId = '',
       deepThink,
       enableTools = true,
       systemPrompt,
@@ -1150,6 +1201,7 @@ html:not([data-theme="dark"]) .ag-err-card{color:#991b1b;background:rgba(239,68,
         requestId,
         sessionId: sessionId || 'default',
         modelId: modelId || cachedAuthState.selectedModelId || '',
+        requestModelId: requestModelId || '',
         deepThink: !!deepThink,
         enableTools: enableTools !== false,
         systemPrompt: systemPrompt || '',
@@ -3766,34 +3818,35 @@ openProject = function(id) {
     renderEngineBadge();
   };
 
-  /* ---------- 3. Antigravity Auth Sheet ---------- */
+  /* ---------- 3. Antigravity Auth Sheet (3-Step Verification Flow) ---------- */
   function renderAuthSheetContent(s) {
     const auth = N.getAuthState();
     const modelsData = N.getCachedModels();
+    const modelsCount = (modelsData && Array.isArray(modelsData.models)) ? modelsData.models.length : 0;
     const displayName = auth.name || auth.email || 'Antigravity Account';
     const initial = (displayName.trim()[0] || 'G').toUpperCase();
 
+    const step = String(auth.authStep || '');
+    const needsVerify = step === 'needs_verification' || !!auth.validationUrl ||
+      (!!auth.authError && auth.authError.toLowerCase().includes('verify your account'));
+
+    const s1Done = !!auth.isLoggedIn || ['onboarding', 'verifying', 'needs_verification', 'verified'].includes(step);
+    const s1Active = !s1Done && (!!auth.isListeningForCallback || step === 'oauth');
+    const s2Done = !!auth.isLoggedIn && (!!auth.projectId || !!auth.tier || ['verifying', 'needs_verification', 'verified'].includes(step));
+    const s2Active = !s2Done && (step === 'onboarding' || (!!auth.isSigningIn && s1Done));
+    const s3Warn = !!auth.isLoggedIn && needsVerify;
+    const s3Active = !s3Warn && (step === 'verifying' || (!!auth.isSigningIn && s2Done));
+    const s3Done = !!auth.isLoggedIn && !s3Warn && !s3Active && (step === 'verified' || modelsCount > 0);
+
+    const stepCls = (done, active, warn) => warn ? 'warn' : (done ? 'done' : (active ? 'active' : ''));
+    const stepIcon = (num, done, active, warn) => warn ? '!' : (done ? '✓' : (active ? '…' : String(num)));
+
     let body = `<h4>Antigravity Account</h4>`;
-    if (auth.authError) {
+    if (auth.authError && !s3Warn) {
       body += `<div class="ag-err">${esc(auth.authError)}</div>`;
     }
 
-    if (auth.isSigningIn || auth.isListeningForCallback) {
-      body += `
-        <div class="ag-card">
-          <b>Waiting for Google Sign-In…</b>
-          <div class="muted" style="font-size:12.5px;margin-top:4px;line-height:1.45">
-            Complete sign-in in your browser. Echoo is listening on <code>localhost:51121</code> for the redirect.
-          </div>
-          ${auth.pendingAuthUrl ? `<button type="button" class="bigbtn" id="agReopen" style="margin-top:10px">Open Sign-In Page Again</button>` : ''}
-        </div>
-        <div class="lbl">Browser didn’t redirect back? Paste redirect URL, code, or ya29 token:</div>
-        <input class="fld" id="agManualIn" placeholder="Paste http://localhost:51121/oauth-callback?code=... or ya29..." autocomplete="off">
-        <div class="sbtns">
-          <button type="button" id="agCancel">Cancel</button>
-          <button type="button" id="agSubmitManual" style="background:var(--blue);color:#fff">Complete Login</button>
-        </div>`;
-    } else if (auth.isLoggedIn) {
+    if (auth.isLoggedIn) {
       body += `
         <div class="ag-card">
           <div class="ag-row">
@@ -3802,26 +3855,77 @@ openProject = function(id) {
               <b>${esc(displayName)}</b>
               <small>${esc(auth.email || '')}</small>
             </div>
-            <span class="ag-pill">${esc(auth.tier || 'Active')}</span>
+            <span class="ag-pill ${s3Warn ? 'warn' : ''}">${esc(s3Warn ? 'Verify Needed' : (auth.tier || 'Active'))}</span>
           </div>
-          ${auth.projectId ? `<div class="ag-mono">Project ID: ${esc(auth.projectId)}</div>` : ''}
-          <div class="ag-mono">Models synced: ${(modelsData.models || []).length}</div>
+          ${auth.projectId ? `<div class="ag-mono">Project: ${esc(auth.projectId)} · Models: ${modelsCount}</div>` : `<div class="ag-mono">Models synced: ${modelsCount}</div>`}
+        </div>`;
+    }
+
+    body += `
+      <div class="ag-steps">
+        <div class="ag-step-item ${stepCls(s1Done, s1Active, false)}">
+          <div class="ag-step-num">${stepIcon(1, s1Done, s1Active, false)}</div>
+          <div class="ag-step-body">
+            <b>Step 1 · Google Sign-In</b>
+            <small>${s1Done ? esc(auth.email || 'Authorized Google account') : (s1Active ? 'Waiting for Google browser callback on localhost:51121…' : 'Connect Google OAuth with cloud-platform + aicode access.')}</small>
+          </div>
         </div>
+        <div class="ag-step-item ${stepCls(s2Done, s2Active, false)}">
+          <div class="ag-step-num">${stepIcon(2, s2Done, s2Active, false)}</div>
+          <div class="ag-step-body">
+            <b>Step 2 · CloudCode Project Onboarding</b>
+            <small>${s2Done ? esc(`Project ${auth.projectId || 'provisioned'} · Tier: ${auth.tier || 'active'}`) : (s2Active ? 'Running loadCodeAssist & onboardUser provisioning…' : 'Assigns your personal CloudCode project & tier automatically.')}</small>
+          </div>
+        </div>
+        <div class="ag-step-item ${stepCls(s3Done, s3Active, s3Warn)}">
+          <div class="ag-step-num">${stepIcon(3, s3Done, s3Active, s3Warn)}</div>
+          <div class="ag-step-body">
+            <b>Step 3 · Google Account &amp; Model Verification</b>
+            <small>${
+              s3Warn
+                ? esc((auth.authError || 'Google asked for 1-tap account verification.') + (auth.validationReason ? ` (${auth.validationReason})` : ''))
+                : (s3Active
+                    ? 'Syncing live Antigravity models, 5h/7d quotas & checking access…'
+                    : (s3Done
+                        ? `Verified ready · ${modelsCount} live model${modelsCount === 1 ? '' : 's'} available`
+                        : 'Validates live model access & resolves 403 VALIDATION_REQUIRED links.'))
+            }</small>
+            ${s3Warn ? `
+              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
+                <button type="button" class="bigbtn" id="agVerifyNow" style="margin:0;padding:8px 12px;font-size:12.5px">Verify Google Account →</button>
+                <button type="button" class="pill" id="agRecheckVerify">Re-Check Verification</button>
+              </div>` : ''}
+          </div>
+        </div>
+      </div>`;
+
+    if (modelsData && modelsData.aicodeScopeMissing && auth.isLoggedIn) {
+      body += `<div class="ag-err" style="background:rgba(217,119,6,.12);color:#d97706">Your current session was signed in before AICode scopes were added. Tap <b>Switch Account</b> once to unlock Hydrogen 4 &amp; live 5h/7d quotas.</div>`;
+    }
+
+    if (auth.isSigningIn || auth.isListeningForCallback) {
+      body += `
+        ${auth.pendingAuthUrl ? `<button type="button" class="bigbtn" id="agReopen">Open Google Sign-In Again</button>` : ''}
+        <div class="lbl" style="margin-top:8px">Browser didn’t redirect back? Paste redirect URL, code, or ya29 token:</div>
+        <input class="fld" id="agManualIn" placeholder="Paste http://localhost:51121/oauth-callback?code=... or ya29..." autocomplete="off">
+        <div class="sbtns">
+          <button type="button" id="agCancel">Cancel</button>
+          <button type="button" id="agSubmitManual" style="background:var(--blue);color:#fff">Complete Login</button>
+        </div>`;
+    } else if (auth.isLoggedIn) {
+      body += `
         <button type="button" class="bigbtn" id="agRefresh">Refresh Models &amp; Quotas</button>
-        <button type="button" class="bigbtn ghost" id="agSwitch">Switch Google Account</button>
+        <div style="display:flex;gap:8px;margin-top:6px">
+          <button type="button" class="bigbtn ghost" id="agProbeVerify" style="flex:1;margin:0">Check Verification</button>
+          <button type="button" class="bigbtn ghost" id="agSwitch" style="flex:1;margin:0">Switch Account</button>
+        </div>
         <div class="sbtns">
           <button type="button" id="agClose">Done</button>
           <button type="button" class="dang" id="agLogout">Sign Out</button>
         </div>`;
     } else {
       body += `
-        <div class="ag-card">
-          <b>Connect Antigravity Engine</b>
-          <div class="muted" style="font-size:12.5px;margin-top:4px;line-height:1.45">
-            Sign in with your Google account to unlock live Gemini &amp; Claude models, streaming responses, extended thinking, and real quota tracking.
-          </div>
-        </div>
-        <button type="button" class="bigbtn" id="agStartLogin">Continue with Google</button>
+        <button type="button" class="bigbtn" id="agStartLogin">Step 1 · Continue with Google</button>
         <div class="lbl" style="margin-top:10px">Or paste callback URL / OAuth code / ya29 token directly:</div>
         <div style="display:flex;gap:6px;margin-bottom:8px">
           <input class="fld" id="agManualIn" placeholder="Paste redirect URL or token…" style="flex:1" autocomplete="off">
@@ -3836,12 +3940,27 @@ openProject = function(id) {
     const startBtn = s.querySelector('#agStartLogin');
     if (startBtn) startBtn.onclick = () => {
       if (!N.startGoogleLogin()) return toast('Open inside Echoo Android APK to sign in');
-      toast('Opening Google Sign-In…');
+      toast('Step 1: Opening Google Sign-In…');
     };
     const reopenBtn = s.querySelector('#agReopen');
     if (reopenBtn) reopenBtn.onclick = () => N.reopenAuthUrl();
     const cancelBtn = s.querySelector('#agCancel');
     if (cancelBtn) cancelBtn.onclick = () => { N.cancelGoogleLogin(); };
+    const verifyNowBtn = s.querySelector('#agVerifyNow');
+    if (verifyNowBtn) verifyNowBtn.onclick = () => {
+      N.openValidationUrl(auth.validationUrl);
+      toast('Complete Google check, then return to Echoo…');
+    };
+    const recheckBtn = s.querySelector('#agRecheckVerify');
+    if (recheckBtn) recheckBtn.onclick = () => {
+      N.verifyAntigravityAccess();
+      toast('Checking Google account verification…');
+    };
+    const probeBtn = s.querySelector('#agProbeVerify');
+    if (probeBtn) probeBtn.onclick = () => {
+      N.verifyAntigravityAccess();
+      toast('Running Step 3 verification & quota check…');
+    };
     const manualBtn = s.querySelector('#agSubmitManual');
     if (manualBtn) manualBtn.onclick = () => {
       const val = (s.querySelector('#agManualIn')?.value || '').trim();
@@ -3874,7 +3993,7 @@ openProject = function(id) {
     $('sheet').dataset.agAuth = '1';
   };
 
-  /* ---------- 4. Model Picker & Real Antigravity Quotas ---------- */
+  /* ---------- 4. Grouped Model Picker & Real Antigravity Quotas ---------- */
   function quotaClass(pct) {
     if (pct == null) return '';
     if (pct <= 19) return 'low';
@@ -3896,7 +4015,9 @@ openProject = function(id) {
     const customList = getCustomApiModels().map(c => ({
       id: 'byom:' + c.id,
       name: c.name || c.model,
+      baseName: c.name || c.model,
       family: 'API',
+      providerGroup: 'CUSTOM API MODELS',
       desc: `${c.provider || 'Custom API'} · ${c.model}`,
       supportsThinking: !!c.supportsThinking,
       remainingPercent: null,
@@ -3905,6 +4026,68 @@ openProject = function(id) {
       customConfig: c
     }));
     return [...serverModels, ...customList];
+  }
+
+  function cleanBaseModelName(m) {
+    if (m.baseName) return m.baseName;
+    return String(m.name || m.id || '').replace(/\s*\((Minimal|Low|Medium|Med|High|XHigh|Extra High|Max|Thinking)\)\s*$/i, '').trim();
+  }
+
+  function inferModelTierLabel(m) {
+    if (m.tierLabel) return m.tierLabel;
+    const s = String(m.levelKey || m.id || m.name || '').toLowerCase();
+    if (s.endsWith('-minimal') || /\(minimal\)/.test(s)) return 'Minimal';
+    if (s.endsWith('-low') || /\(low\)/.test(s)) return 'Low';
+    if (s.endsWith('-medium') || s.endsWith('-med') || /\(med(ium)?\)/.test(s)) return 'Medium';
+    if (s.endsWith('-xhigh') || s.endsWith('-extra-high') || /\((x|extra )?high\)/.test(s)) {
+      return (s.includes('xhigh') || s.includes('extra')) ? 'XHigh' : 'High';
+    }
+    if (s.endsWith('-high') || /\(high\)/.test(s)) return 'High';
+    if (s.endsWith('-max') || /\(max\)/.test(s)) return 'Max';
+    return '';
+  }
+
+  function tierRankOrder(lbl) {
+    switch (String(lbl || '').toLowerCase()) {
+      case 'minimal': return 0;
+      case 'low': return 1;
+      case 'medium': case 'med': return 2;
+      case 'high': return 3;
+      case 'xhigh': case 'extra high': return 4;
+      case 'max': return 5;
+      default: return 9;
+    }
+  }
+
+  function groupModelsForMenu(list) {
+    const serverOnly = list.filter(m => !m.isCustomApi);
+    const customOnly = list.filter(m => m.isCustomApi);
+    const map = new Map();
+    for (const m of serverOnly) {
+      const gKey = (m.groupId && m.groupId.trim())
+        ? m.groupId.trim().toLowerCase()
+        : String(m.id || '').toLowerCase().replace(/-(minimal|low|medium|med|xhigh|extra-high|high|max)$/i, '');
+      if (!map.has(gKey)) {
+        map.set(gKey, {
+          groupKey: gKey,
+          baseName: cleanBaseModelName(m),
+          providerGroup: m.providerGroup || (m.family === 'CLAUDE' ? 'CLAUDE & PARTNER' : 'GEMINI MODELS'),
+          variants: []
+        });
+      }
+      map.get(gKey).variants.push({ model: m, tierLabel: inferModelTierLabel(m) });
+    }
+    for (const grp of map.values()) {
+      grp.variants.sort((a, b) => tierRankOrder(a.tierLabel) - tierRankOrder(b.tierLabel));
+    }
+    const groups = Array.from(map.values());
+    const sectionsMap = new Map();
+    for (const g of groups) {
+      const sec = g.providerGroup || 'GEMINI MODELS';
+      if (!sectionsMap.has(sec)) sectionsMap.set(sec, []);
+      sectionsMap.get(sec).push(g);
+    }
+    return { sections: Array.from(sectionsMap.entries()), customOnly };
   }
 
   function updateTopbarModelLabel() {
@@ -3917,7 +4100,9 @@ openProject = function(id) {
       if (!active.isCustomApi) N.setSelectedModel(curModel);
     }
     const auth = N.getAuthState();
-    const label = active ? active.name : (auth.isLoggedIn ? 'Syncing models…' : 'Sign in to Antigravity');
+    const label = active
+      ? (active.tierLabel && active.baseName ? `${active.baseName} (${active.tierLabel})` : active.name)
+      : (auth.isLoggedIn ? 'Syncing models…' : 'Sign in to Antigravity');
     if ($('modelName')) {
       let pillHtml = '';
       if (active && !active.isCustomApi && (active.remainingText || typeof active.remainingPercent === 'number')) {
@@ -3944,15 +4129,21 @@ openProject = function(id) {
       selected = list[0];
     }
 
+    const needsVerify = auth.authStep === 'needs_verification' || !!auth.validationUrl;
     let html = `<div id="modelHeadBar">
-      <span class="ag-dot ${auth.isLoggedIn ? 'on' : (auth.isSigningIn ? 'wait' : '')}"></span>
+      <span class="ag-dot ${auth.isLoggedIn ? (needsVerify ? 'wait' : 'on') : (auth.isSigningIn ? 'wait' : '')}"></span>
       <span class="ag-lbl">${auth.isLoggedIn ? esc(auth.email || 'Antigravity Live') : 'Not signed in'}</span>
-      <button type="button" class="q-edit" id="agMenuSyncBtn">${auth.isLoggedIn ? 'Refresh' : 'Sign in'}</button>
+      <button type="button" class="q-edit" id="agMenuSyncBtn">${auth.isLoggedIn ? (needsVerify ? 'Verify' : 'Refresh') : 'Sign in'}</button>
     </div>`;
 
     if (!auth.isLoggedIn) {
       html += `<button type="button" class="ag-connect-cta" id="agDropdownSignIn">
         <span>Connect Google Antigravity</span>
+        <span>→</span>
+      </button>`;
+    } else if (needsVerify) {
+      html += `<button type="button" class="ag-connect-cta" id="agDropdownVerify" style="background:rgba(217,119,6,.14);color:#d97706">
+        <span>Verification Required · Tap to Verify</span>
         <span>→</span>
       </button>`;
     }
@@ -3964,29 +4155,55 @@ openProject = function(id) {
     if (!list.length) {
       html += `<div class="muted" style="font-size:12px;padding:8px 10px">${auth.isLoggedIn ? 'Fetching active Antigravity models…' : 'Sign in above or add a Custom API model.'}</div>`;
     } else {
-      html += list.map(m => {
-        const pct = typeof m.remainingPercent === 'number'
-          ? m.remainingPercent
-          : (typeof m.remainingFraction === 'number' ? +(m.remainingFraction * 100).toFixed(1) : null);
-        const qTxt = m.remainingText || (pct != null ? `${Math.round(pct)}%` : '');
-        const qHtml = qTxt
-          ? `<span class="mquota ${m.isCustomApi ? '' : quotaClass(pct)}" title="${esc(m.resetTime || '')}">${esc(qTxt)}${m.resetCountdown ? ' · ' + esc(m.resetCountdown) : ''}</span>`
-          : '';
-        const thinkBadge = m.supportsThinking ? '<span class="mbadge">Think</span>' : '';
-        const ctxBadge = m.contextLimit ? `<span class="mbadge">${Math.round(m.contextLimit / 1000)}k</span>` : '';
-        const isSel = m.id === curModel;
-        return `<button type="button" class="mi ${isSel ? 'sel' : ''}" data-model="${esc(m.id)}">
+      const { sections, customOnly } = groupModelsForMenu(list);
+      for (const [secTitle, groups] of sections) {
+        html += `<div class="mgrp-hdr"><span>${esc(secTitle)}</span><span>${groups.length} ${groups.length === 1 ? 'model' : 'models'}</span></div>`;
+        for (const grp of groups) {
+          const activeVar = grp.variants.find(v => v.model.id === curModel);
+          const pickVar = activeVar || grp.variants.find(v => v.tierLabel === 'High' || v.tierLabel === 'Medium') || grp.variants[0];
+          const rep = pickVar.model;
+          const pct = typeof rep.remainingPercent === 'number'
+            ? rep.remainingPercent
+            : (typeof rep.remainingFraction === 'number' ? +(rep.remainingFraction * 100).toFixed(1) : null);
+          const qTxt = rep.remainingText || (pct != null ? `${Math.round(pct)}%` : '');
+          const qHtml = qTxt
+            ? `<span class="mquota ${quotaClass(pct)}" title="${esc(rep.resetTime || '')}">${esc(qTxt)}${rep.resetCountdown ? ' · ' + esc(rep.resetCountdown) : ''}</span>`
+            : '';
+          const ctxBadge = rep.contextLimit ? `<span class="mbadge">${Math.round(rep.contextLimit / 1000)}k</span>` : '';
+          const tierBtns = grp.variants.length > 1 || grp.variants.some(v => v.tierLabel)
+            ? `<div class="mtiers">${grp.variants.map(v => {
+                const lbl = v.tierLabel || 'Default';
+                const isVarSel = v.model.id === curModel;
+                return `<button type="button" class="mtier-btn ${isVarSel ? 'sel' : ''}" data-model="${esc(v.model.id)}">${esc(lbl)}</button>`;
+              }).join('')}</div>`
+            : '';
+
+          html += `<div class="mcard ${activeVar ? 'sel' : ''}" data-card-model="${esc(pickVar.model.id)}">
+            <div class="mcard-top">
+              <div style="flex:1;min-width:0">
+                <div class="mcard-title">${esc(grp.baseName)}${ctxBadge}</div>
+                <div class="mcard-sub">${esc(rep.desc || grp.variants.map(v => v.tierLabel).filter(Boolean).join(' · ') || rep.id)}</div>
+              </div>
+              ${qHtml}
+            </div>
+            ${tierBtns}
+          </div>`;
+        }
+      }
+      if (customOnly.length) {
+        html += `<div class="mgrp-hdr"><span>CUSTOM API</span><span>${customOnly.length}</span></div>`;
+        html += customOnly.map(m => `<button type="button" class="mi ${m.id === curModel ? 'sel' : ''}" data-model="${esc(m.id)}">
           <div class="mi-meta">
-            <div class="mname"><b>${esc(m.name)}</b>${thinkBadge}${ctxBadge}</div>
-            <div class="mdesc">${esc(m.desc || m.family || m.id)}</div>
+            <div class="mname"><b>${esc(m.name)}</b></div>
+            <div class="mdesc">${esc(m.desc || m.id)}</div>
           </div>
-          ${qHtml}
+          <span class="mquota">API</span>
           <svg class="mcheck" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
-        </button>`;
-      }).join('');
+        </button>`).join('');
+      }
     }
 
-    html += `<button type="button" class="mi" id="agAddByomQuick" style="border-top:1px dashed var(--line);margin-top:4px;opacity:.85">
+    html += `<button type="button" class="mi" id="agAddByomQuick" style="border-top:1px dashed var(--line);margin-top:6px;opacity:.85">
       <div class="mi-meta"><div class="mname"><b>+ Add Custom API Model</b></div><div class="mdesc">Connect OpenAI, OpenRouter, Groq or custom endpoint</div></div>
     </button>`;
 
@@ -3996,7 +4213,7 @@ openProject = function(id) {
     if (syncBtn) {
       syncBtn.onclick = e => {
         e.stopPropagation();
-        if (!N.getAuthState().isLoggedIn) {
+        if (!N.getAuthState().isLoggedIn || needsVerify) {
           closeModel();
           openAntigravityAuthSheet();
         } else {
@@ -4006,7 +4223,7 @@ openProject = function(id) {
       };
     }
 
-    const ctaBtn = $('agDropdownSignIn');
+    const ctaBtn = $('agDropdownSignIn') || $('agDropdownVerify');
     if (ctaBtn) {
       ctaBtn.onclick = e => {
         e.stopPropagation();
@@ -4024,25 +4241,34 @@ openProject = function(id) {
       };
     }
 
-    inner.querySelectorAll('.mi[data-model]').forEach(btn => {
+    function selectModelId(id) {
+      curModel = id;
+      LS.set('curModel', curModel);
+      const picked = list.find(x => x.id === curModel);
+      if (picked && !picked.isCustomApi) N.setSelectedModel(curModel);
+      updateTopbarModelLabel();
+      renderModelDropdown();
+      renderQuotaBox();
+      closeModel();
+      toast('Model: ' + (picked ? cleanBaseModelName(picked) + (picked.tierLabel ? ' (' + picked.tierLabel + ')' : '') : curModel));
+    }
+
+    inner.querySelectorAll('[data-model]').forEach(btn => {
       btn.onclick = e => {
         e.stopPropagation();
-        curModel = btn.dataset.model;
-        LS.set('curModel', curModel);
-        const picked = list.find(x => x.id === curModel);
-        if (picked && !picked.isCustomApi) N.setSelectedModel(curModel);
-        updateTopbarModelLabel();
-        renderModelDropdown();
-        renderQuotaBox();
-        closeModel();
-        toast('Model: ' + (picked ? picked.name : curModel));
+        selectModelId(btn.dataset.model);
+      };
+    });
+    inner.querySelectorAll('.mcard[data-card-model]').forEach(card => {
+      card.onclick = e => {
+        e.stopPropagation();
+        selectModelId(card.dataset.cardModel);
       };
     });
 
     updateTopbarModelLabel();
   };
 
-  // Replace renderQuotaBox completely — NO fake 50/50 or 300/300 counters
   renderQuotaBox = function () {
     const box = $('quotaMenuBox');
     if (!box) return;
@@ -4052,7 +4278,7 @@ openProject = function(id) {
 
     if (!auth.isLoggedIn) {
       box.innerHTML = `<div class="q-head"><span>Antigravity Quotas</span><button type="button" class="q-edit" id="qSignInNow">Sign in</button></div>
-        <div class="muted" style="font-size:12px">Sign in with Google Antigravity to see real 5h &amp; Weekly quota limits.</div>`;
+        <div class="muted" style="font-size:12px">Sign in with Google Antigravity to see real 5h &amp; 7d quota limits.</div>`;
       if ($('qSignInNow')) $('qSignInNow').onclick = e => { e.stopPropagation(); closeModel(); openAntigravityAuthSheet(); };
       return;
     }
@@ -4064,7 +4290,7 @@ openProject = function(id) {
       if (sel && (sel.remainingText || typeof sel.remainingPercent === 'number')) {
         const pct = typeof sel.remainingPercent === 'number' ? sel.remainingPercent : parseFloat(sel.remainingText);
         box.innerHTML = header + `<div class="q-item">
-          <div class="q-meta"><span><b>${esc(sel.name)}</b>: <b>${esc(sel.remainingText || (pct + '%'))}</b> left</span><span class="muted">${esc(sel.resetCountdown || 'Live')}</span></div>
+          <div class="q-meta"><span><b>${esc(cleanBaseModelName(sel))}</b>: <b>${esc(sel.remainingText || (pct + '%'))}</b> left</span><span class="muted">${esc(sel.resetCountdown || 'Live')}</span></div>
           <div class="q-bar"><div class="q-fill ${quotaClass(pct)}" style="width:${Math.max(0, Math.min(100, pct))}%"></div></div>
         </div>`;
       } else {
@@ -4074,20 +4300,27 @@ openProject = function(id) {
       const rowsHtml = groups.map(g => {
         const b5 = g.fiveHour;
         const bw = g.weekly;
-        const formatBar = (lbl, b) => {
+        const fmtPct = b => {
           if (!b) return '';
-          const p = typeof b.remainingFraction === 'number'
-            ? (b.remainingFraction >= 0.9995 ? '100%' : (b.remainingFraction <= 0.0005 ? '0%' : (b.remainingFraction * 100).toFixed(1) + '%'))
-            : (b.remainingPercent + '%');
-          return `<div class="q-item" style="margin-top:4px">
-            <div class="q-meta"><span>${lbl}: <b>${p}</b></span><span class="muted">${esc(b.resetCountdown || '')}</span></div>
-            <div class="q-bar"><div class="q-fill ${quotaClass(b.remainingPercent)}" style="width:${b.remainingPercent}%"></div></div>
+          if (b.percentText) return b.percentText;
+          if (typeof b.remainingFraction === 'number') {
+            return b.remainingFraction >= 0.9995 ? '100%' : (b.remainingFraction <= 0.0005 ? '0%' : (b.remainingFraction * 100).toFixed(1) + '%');
+          }
+          return (b.remainingPercent != null ? b.remainingPercent + '%' : '');
+        };
+        const formatChipAndBar = (lbl, b) => {
+          if (!b) return '';
+          const p = fmtPct(b);
+          const w = typeof b.remainingFraction === 'number' ? Math.max(0, Math.min(100, b.remainingFraction * 100)) : (b.remainingPercent || 0);
+          return `<div class="q-item" style="margin-top:5px">
+            <div class="q-meta"><span><b>${esc(lbl)}</b> · <b>${esc(p)}</b></span><span class="muted">${esc(b.resetCountdown || '')}</span></div>
+            <div class="q-bar"><div class="q-fill ${quotaClass(w)}" style="width:${w}%"></div></div>
           </div>`;
         };
         return `<div class="q-grp">
-          <div class="q-grp-t"><span>${esc(g.label || g.groupId)}</span><span class="muted">${g.remainingPercent != null ? g.remainingPercent + '% avail' : ''}</span></div>
-          ${formatBar('5h window', b5)}
-          ${formatBar('Weekly', bw)}
+          <div class="q-grp-t"><span>${esc(g.label || g.groupId)}</span><span class="muted">${b5 ? ('5h · ' + fmtPct(b5)) : ''}${b5 && bw ? ' | ' : ''}${bw ? ('7d · ' + fmtPct(bw)) : ''}</span></div>
+          ${formatChipAndBar('5h', b5)}
+          ${formatChipAndBar('7d', bw)}
         </div>`;
       }).join('');
       box.innerHTML = header + rowsHtml;
@@ -4125,6 +4358,10 @@ openProject = function(id) {
     }
     renderModelDropdown();
     renderQuotaBox();
+    const sheet = $('sheet');
+    if (sheet && sheet.classList.contains('show') && sheet.dataset.agAuth === '1') {
+      renderAuthSheetContent(sheet);
+    }
   });
 
   N.onPermissionsChange(() => {
@@ -4133,6 +4370,17 @@ openProject = function(id) {
     if ($('pgAgent').classList.contains('open')) renderAgent();
     if ($('pgSub').classList.contains('open') && $('subB')?.dataset.kind === 'workspace') {
       if (typeof window.renderWorkspaceExplorer === 'function') window.renderWorkspaceExplorer();
+    }
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && window._agOpenedVerifyAt && (Date.now() - window._agOpenedVerifyAt < 600000)) {
+      const a = N.getAuthState();
+      if (a.isLoggedIn && (a.authStep === 'needs_verification' || a.validationUrl)) {
+        window._agOpenedVerifyAt = 0;
+        N.verifyAntigravityAccess();
+        toast('Checking Google account verification…');
+      }
     }
   });
 
@@ -4412,14 +4660,21 @@ openProject = function(id) {
       }
 
       if (s.kind === 'error') {
+        const lowerMsg = String(s.message || '').toLowerCase();
+        const needsVerify = !!s.validationUrl || s.reason === 'VALIDATION_REQUIRED' || lowerMsg.includes('verify your account');
+        const verifyBtn = needsVerify
+          ? `<button type="button" class="pill" style="background:var(--blue);color:#fff;border-color:var(--blue)" onclick="EchooNative.openValidationUrl('${esc(s.validationUrl || '')}')">Verify Google Account →</button>
+             <button type="button" class="pill" onclick="EchooNative.verifyAntigravityAccess();openAntigravityAuthSheet()">Re-Check Status</button>`
+          : '';
         return `<div class="ag-err-card">
           <div class="ag-err-top">
-            <span>⚠ Agent Execution Error</span>
+            <span>⚠ ${needsVerify ? 'Google Account Verification Required' : 'Agent Execution Error'}</span>
             <button type="button" class="pill" style="margin-left:auto" data-copy-err="${idx}">Copy</button>
           </div>
           <div class="ag-err-msg">${esc(s.message || 'Execution failed')}</div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
-            <button type="button" class="pill" onclick="openAntigravityAuthSheet()">Check Account</button>
+            ${verifyBtn}
+            <button type="button" class="pill" onclick="openAntigravityAuthSheet()">Account Steps</button>
             <button type="button" class="pill" onclick="openPerms()">Permissions</button>
           </div>
         </div>`;
@@ -4629,10 +4884,16 @@ openProject = function(id) {
       gen = null;
       setGen(false);
       finalizeActiveThought();
-      finalMeta = doneData || finalMeta;
+      finalMeta = (doneData && !errMsg) ? doneData : finalMeta;
 
       if (errMsg) {
-        steps.push({ kind: 'error', message: errMsg });
+        steps.push({
+          kind: 'error',
+          message: errMsg,
+          reason: (doneData && doneData.reason) || '',
+          validationUrl: (doneData && doneData.validationUrl) || '',
+          code: (doneData && doneData.errorCode) || 0
+        });
         renderAssistantTimeline(box, m, steps, finalMeta, false);
         if (!ghost && cur) {
           const outText = steps.filter(x => x.kind === 'text').map(x => x.text).join('\n\n');
@@ -4672,6 +4933,7 @@ openProject = function(id) {
     const handle = N.streamChat({
       sessionId: cur ? String(cur.id) : 'ghost',
       modelId: isByom ? activeModelObj.customConfig.model : curModel,
+      requestModelId: (!isByom && activeModelObj && activeModelObj.requestModelId) || '',
       deepThink: deep,
       enableTools: !isByom,
       systemPrompt: buildSystemPrompt(),
@@ -4741,7 +5003,9 @@ openProject = function(id) {
         scheduleRender();
       },
       onDone(doneData) { finish(false, null, doneData); },
-      onError(errMsg) { finish(false, errMsg, null); }
+      onError(errMsg, code, reason, validationUrl) {
+        finish(false, errMsg, { errorCode: code || 0, reason: reason || '', validationUrl: validationUrl || '' });
+      }
     });
 
     gen = {
