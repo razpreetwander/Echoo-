@@ -547,6 +547,94 @@ body,button,input,textarea,select{font-family:var(--font)}
 .voice-meta small{display:block;font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .voice-badge{font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:999px;background:var(--soft);color:var(--muted);flex-shrink:0}
 
+/* Top/Bottom Model Button Quota Pill */
+.mpill-q{display:inline-flex;align-items:center;padding:1px 6px;border-radius:999px;font-size:11px;font-weight:700;margin-left:6px;background:rgba(34,197,94,.18);color:#22c55e;vertical-align:middle}
+.mpill-q.warn{background:rgba(245,158,11,.2);color:#f59e0b}
+.mpill-q.low{background:rgba(239,68,68,.2);color:#ef4444}
+
+/* Borderless Full-Width Agent Timeline (matches screenshots) */
+.msg.assistant{max-width:100%;width:100%;padding:2px 2px 8px;border-radius:0;background:transparent!important;border:0!important;box-shadow:none!important}
+.ag-timeline{display:flex;flex-direction:column;gap:4px;width:100%}
+.ag-step{width:100%}
+
+/* Collapsible Thought Row */
+.ag-th-head{display:flex;align-items:center;gap:7px;padding:4px 2px;cursor:pointer;user-select:none;font-size:13.5px;color:var(--muted);width:100%;text-align:left;background:transparent;border:0}
+.ag-chev{width:14px;height:14px;flex-shrink:0;transition:transform .16s ease;opacity:.7}
+.ag-step[data-open="1"]>.ag-th-head .ag-chev,.ag-step[data-open="1"]>.ag-tl-head .ag-chev{transform:rotate(90deg)}
+.ag-th-ico{width:15px;height:15px;flex-shrink:0;color:#a78bfa}
+.ag-th-title{font-weight:600;color:var(--fg);opacity:.88;white-space:nowrap}
+.ag-th-dot{opacity:.5;margin:0 2px}
+.ag-th-prev{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);opacity:.8}
+.ag-step[data-open="1"] .ag-th-prev,.ag-step[data-open="1"] .ag-th-dot{display:none}
+.ag-th-body{margin:4px 0 8px 14px;padding:4px 0 4px 12px;border-left:2px solid rgba(167,139,250,.4);font-size:13.5px;line-height:1.58;color:var(--fg);opacity:.88;white-space:pre-wrap;word-break:break-word}
+.ag-th-foot{display:flex;align-items:center;gap:6px;margin-top:8px;font-size:12.5px;font-weight:600;color:#a78bfa}
+
+/* Collapsible Inline Tool Action Row */
+.ag-tl-head{display:flex;align-items:center;gap:7px;padding:4px 2px;cursor:pointer;user-select:none;font-size:13.5px;width:100%;text-align:left;background:transparent;border:0}
+.ag-tl-ico{width:15px;height:15px;flex-shrink:0;color:#22c55e}
+.ag-tl-ico.run{color:#f59e0b;animation:blink 1s infinite}
+.ag-tl-ico.err{color:#ef4444}
+.ag-tl-ico.env{color:#38bdf8}
+.ag-tl-ico.web{color:#22c55e}
+.ag-tl-verb{font-weight:700;color:var(--fg);white-space:nowrap}
+.ag-tl-tgt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
+.ag-tl-dur{font-size:12px;color:var(--muted);white-space:nowrap;flex-shrink:0}
+.ag-tl-exit{font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px;flex-shrink:0;font-family:ui-monospace,Menlo,monospace}
+.ag-tl-exit.ok{background:rgba(34,197,94,.22);color:#22c55e}
+.ag-tl-exit.fail{background:rgba(239,68,68,.22);color:#ef4444}
+.ag-tl-body{margin:4px 0 8px 18px;border:1px solid var(--line);border-radius:10px;background:var(--soft);overflow:hidden}
+.ag-tl-out{margin:0;padding:9px 11px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.8px;line-height:1.45;color:var(--fg);max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-word}
+.ag-tl-acts{display:flex;gap:6px;padding:6px 10px;border-top:1px solid var(--line);background:var(--card)}
+
+/* Multi-color Markdown Token Highlights & Clickable File Links */
+.md-tok{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.87em;padding:1.5px 6px;border-radius:6px;font-weight:600}
+.md-tok-file{background:rgba(167,139,250,.18);color:#c4b5fd;border:1px solid rgba(167,139,250,.28);cursor:pointer;text-decoration:underline;text-decoration-color:rgba(196,181,253,.45)}
+.md-tok-num{background:rgba(245,158,11,.17);color:#fbbf24;border:1px solid rgba(245,158,11,.25)}
+.md-tok-cmd{background:rgba(56,189,248,.16);color:#38bdf8;border:1px solid rgba(56,189,248,.24)}
+.md-tok-ok{background:rgba(34,197,94,.18);color:#4ade80;border:1px solid rgba(34,197,94,.26)}
+.md-tok-err{background:rgba(239,68,68,.18);color:#f87171;border:1px solid rgba(239,68,68,.26)}
+html:not([data-theme="dark"]) .md-tok-file{background:rgba(109,40,217,.1);color:#6d28d9;border-color:rgba(109,40,217,.22);text-decoration-color:rgba(109,40,217,.4)}
+html:not([data-theme="dark"]) .md-tok-num{background:rgba(217,119,6,.11);color:#b45309;border-color:rgba(217,119,6,.2)}
+html:not([data-theme="dark"]) .md-tok-cmd{background:rgba(2,132,199,.1);color:#0369a1;border-color:rgba(2,132,199,.2)}
+html:not([data-theme="dark"]) .md-tok-ok{background:rgba(22,163,74,.11);color:#15803d;border-color:rgba(22,163,74,.2)}
+html:not([data-theme="dark"]) .md-tok-err{background:rgba(220,38,38,.1);color:#b91c1c;border-color:rgba(220,38,38,.2)}
+a.md-file-link{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:7px;background:rgba(167,139,250,.16);color:#c4b5fd;text-decoration:underline;font-weight:600;cursor:pointer}
+html:not([data-theme="dark"]) a.md-file-link{background:rgba(109,40,217,.1);color:#5b21b6}
+.hl-kw{color:#c084fc;font-weight:600}.hl-str{color:#86efac}.hl-num{color:#fbbf24}.hl-cmt{color:#7c8596;font-style:italic}
+
+/* Clickable Output File Card */
+.ag-file-card{display:flex;align-items:center;gap:10px;padding:10px 12px;margin:4px 0;border-radius:12px;border:1px solid rgba(167,139,250,.32);background:var(--soft);cursor:pointer;text-align:left;width:100%}
+.ag-file-ico{width:34px;height:34px;border-radius:9px;background:rgba(167,139,250,.16);color:#a78bfa;display:grid;place-items:center;flex-shrink:0;font-size:16px}
+.ag-file-meta{flex:1;min-width:0}
+.ag-file-meta b{display:block;font-size:13.5px;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ag-file-meta small{display:block;font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ag-file-btn{font-size:11.5px;font-weight:700;padding:5px 10px;border-radius:8px;background:rgba(167,139,250,.22);color:#c4b5fd;flex-shrink:0}
+html:not([data-theme="dark"]) .ag-file-btn{color:#5b21b6}
+
+/* In-Chat Permissions Checklist & Agent Execution Error Card */
+.ag-perm-card{margin:6px 0;padding:12px 14px;border-radius:14px;border:1px solid rgba(245,158,11,.35);background:rgba(245,158,11,.08)}
+.ag-perm-hdr{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:13.5px;font-weight:700}
+.ag-perm-row{display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px dashed var(--line);font-size:12.5px}
+.ag-perm-dot{width:8px;height:8px;border-radius:50%;flex-shrink:0;background:#f59e0b}
+.ag-perm-dot.ok{background:#22c55e}
+.ag-err-card{margin:6px 0;padding:12px 14px;border-radius:14px;border:1px solid rgba(239,68,68,.35);background:rgba(239,68,68,.12);color:#fca5a5}
+html:not([data-theme="dark"]) .ag-err-card{color:#991b1b;background:rgba(239,68,68,.08)}
+.ag-err-top{display:flex;align-items:center;gap:8px;font-weight:700;font-size:14px;color:#ef4444;margin-bottom:6px}
+.ag-err-msg{font-size:13px;line-height:1.45;word-break:break-word}
+
+/* Token Metrics Footer Bar (matches screenshot) */
+.ag-metrics{display:inline-flex;flex-wrap:wrap;align-items:center;gap:9px;margin-top:8px;padding:5px 10px;border-radius:10px;border:1px solid var(--line);background:var(--soft);font-size:11.8px;color:var(--muted);max-width:100%}
+.ag-m-in{color:#60a5fa;font-weight:700}.ag-m-out{color:#fb923c;font-weight:700}.ag-m-tot{color:#facc15;font-weight:700}
+
+/* Chat top missing-permission alert banner */
+#chatPermBanner{margin:6px 12px 0;padding:9px 12px;border-radius:12px;border:1px solid rgba(245,158,11,.35);background:rgba(245,158,11,.1);display:none;align-items:center;gap:8px;font-size:12.5px}
+#chatPermBanner.show{display:flex}
+
+/* Quota summary section inside dropdown */
+.q-grp{padding:6px 0;border-bottom:1px dashed var(--line)}
+.q-grp:last-child{border-bottom:0}
+.q-grp-t{font-size:12px;font-weight:700;margin-bottom:4px;display:flex;justify-content:space-between}
+
 @keyframes blink{0%,100%{opacity:1}50%{opacity:.35}}
 
 </style>
@@ -809,7 +897,7 @@ body,button,input,textarea,select{font-family:var(--font)}
     pendingAuthUrl: '',
     authError: ''
   };
-  let cachedModels = { models: [], fetchedAtMs: 0, error: '' };
+  let cachedModels = { schemaVersion: 3, defaultModelId: '', models: [], quotaGroups: [], fetchedAtMs: 0, error: '' };
   let cachedFishConfig = {
     enabled: true,
     model: 's3-pro-free',
@@ -838,7 +926,9 @@ body,button,input,textarea,select{font-family:var(--font)}
     try {
       const m = parseJsonSafe(global.AndroidBridge.getCachedModelsJson(), null);
       if (m && typeof m === 'object' && Array.isArray(m.models)) {
-        cachedModels = Object.assign({ models: [], fetchedAtMs: 0, error: '' }, m);
+        cachedModels = Object.assign({ schemaVersion: 3, defaultModelId: '', models: [], quotaGroups: [], fetchedAtMs: 0, error: '' }, m);
+      } else {
+        cachedModels = { schemaVersion: 3, defaultModelId: '', models: [], quotaGroups: [], fetchedAtMs: 0, error: '' };
       }
     } catch (e) {}
     try {
@@ -863,7 +953,14 @@ body,button,input,textarea,select{font-family:var(--font)}
     onModelsUpdated(jsonStr) {
       const data = parseJsonSafe(jsonStr, {});
       if (data && Array.isArray(data.models)) {
-        cachedModels = { models: data.models, fetchedAtMs: data.fetchedAtMs || Date.now(), error: '' };
+        cachedModels = {
+          schemaVersion: data.schemaVersion || 3,
+          defaultModelId: data.defaultModelId || '',
+          models: data.models,
+          quotaGroups: Array.isArray(data.quotaGroups) ? data.quotaGroups : [],
+          fetchedAtMs: data.fetchedAtMs || Date.now(),
+          error: ''
+        };
       } else if (data && data.error) {
         cachedModels = Object.assign({}, cachedModels, { error: String(data.error) });
       }
@@ -878,6 +975,10 @@ body,button,input,textarea,select{font-family:var(--font)}
       const d = ev.data || {};
       if (ev.type === 'thought') {
         h.onThought && h.onThought(String(d.text || ''));
+      } else if (ev.type === 'tool') {
+        h.onTool && h.onTool(d);
+      } else if (ev.type === 'ui') {
+        h.onUi && h.onUi(d);
       } else if (ev.type === 'text') {
         h.onText && h.onText(String(d.text || ''));
       } else if (ev.type === 'done') {
@@ -1017,19 +1118,49 @@ body,button,input,textarea,select{font-family:var(--font)}
       if (hasBridge()) global.AndroidBridge.setSelectedModel(String(modelId || ''));
     },
 
-    streamChat({ sessionId, modelId, deepThink, systemPrompt, messages, onThought, onText, onDone, onError }) {
+    streamChat({
+      sessionId,
+      modelId,
+      deepThink,
+      enableTools = true,
+      systemPrompt,
+      messages,
+      projectId,
+      projectName,
+      isGitHub = false,
+      projectFiles,
+      approvalMode = 'auto',
+      contextLimit = 0,
+      envContext = '',
+      customApi = null,
+      onThought,
+      onTool,
+      onUi,
+      onText,
+      onDone,
+      onError
+    }) {
       const requestId = makeId('chat');
       if (!hasBridge()) {
         setTimeout(() => onError && onError('Echoo APK bridge unavailable in browser preview'), 10);
         return { requestId, stop() {} };
       }
-      activeStreams.set(requestId, { onThought, onText, onDone, onError });
+      activeStreams.set(requestId, { onThought, onTool, onUi, onText, onDone, onError });
       const payload = {
         requestId,
         sessionId: sessionId || 'default',
-        modelId: modelId || cachedAuthState.selectedModelId || 'gemini-2.5-flash',
+        modelId: modelId || cachedAuthState.selectedModelId || '',
         deepThink: !!deepThink,
+        enableTools: enableTools !== false,
         systemPrompt: systemPrompt || '',
+        projectId: projectId || '',
+        projectName: projectName || '',
+        isGitHub: !!isGitHub,
+        projectFiles: Array.isArray(projectFiles) ? projectFiles : [],
+        approvalMode: approvalMode || 'auto',
+        contextLimit: contextLimit || 0,
+        envContext: envContext || '',
+        customApi: customApi || null,
         messages: Array.isArray(messages) ? messages : []
       };
       try {
@@ -1054,7 +1185,9 @@ body,button,input,textarea,select{font-family:var(--font)}
           sessionId: opts.sessionId || ('once_' + Date.now()),
           modelId: opts.modelId || cachedAuthState.selectedModelId,
           deepThink: !!opts.deepThink,
+          enableTools: opts.enableTools === true,
           systemPrompt: opts.systemPrompt || '',
+          customApi: opts.customApi || null,
           messages: opts.messages || [{ role: 'user', text: promptText }],
           onText(chunk) { out += chunk; },
           onDone() { resolve(out); },
@@ -1192,7 +1325,12 @@ body,button,input,textarea,select{font-family:var(--font)}
           mic: false,
           camera: false,
           notifications: typeof Notification !== 'undefined' && Notification.permission === 'granted',
-          workspacePath: 'Browser sandbox'
+          storage: false,
+          installApk: false,
+          accessibility: false,
+          workspacePath: 'Browser sandbox',
+          publicEchooPath: '/sdcard/Echoo',
+          usingPublicFolder: false
         };
       }
       return parseJsonSafe(global.AndroidBridge.getPermissionsStatusJson(), {});
@@ -1204,6 +1342,56 @@ body,button,input,textarea,select{font-family:var(--font)}
         return true;
       }
       return false;
+    },
+
+    openFile(path) {
+      if (!hasBridge()) return { ok: false, message: 'Unavailable in browser preview' };
+      return parseJsonSafe(global.AndroidBridge.openFileWithSystem(String(path || '')), { ok: false });
+    },
+
+    shareFile(path) {
+      if (!hasBridge()) return { ok: false, message: 'Unavailable in browser preview' };
+      return parseJsonSafe(global.AndroidBridge.shareFilePath(String(path || '')), { ok: false });
+    },
+
+    copyToDownloads(path) {
+      if (!hasBridge()) return { ok: false, message: 'Unavailable in browser preview' };
+      return parseJsonSafe(global.AndroidBridge.copyFileToDownloads(String(path || '')), { ok: false });
+    },
+
+    listDir(path = '') {
+      if (!hasBridge()) return { path: path || '/sdcard/Echoo', exists: false, entries: [] };
+      return parseJsonSafe(global.AndroidBridge.listWorkspaceDirJson(String(path || '')), { path: '', exists: false, entries: [] });
+    },
+
+    readFile(path) {
+      if (!hasBridge()) return { ok: false, message: 'Unavailable in browser preview' };
+      return parseJsonSafe(global.AndroidBridge.readWorkspaceFileJson(String(path || '')), { ok: false });
+    },
+
+    writeFile(path, content) {
+      if (!hasBridge()) return { ok: false, message: 'Unavailable in browser preview' };
+      return parseJsonSafe(global.AndroidBridge.writeWorkspaceFileJson(String(path || ''), String(content || '')), { ok: false });
+    },
+
+    deleteFile(path) {
+      if (!hasBridge()) return { ok: false, message: 'Unavailable in browser preview' };
+      return parseJsonSafe(global.AndroidBridge.deleteWorkspaceFileJson(String(path || '')), { ok: false });
+    },
+
+    probeTools() {
+      if (!hasBridge()) return [];
+      return parseJsonSafe(global.AndroidBridge.probeDeviceToolsJson(), []);
+    },
+
+    getCheckpoints() {
+      if (!hasBridge()) return [];
+      return parseJsonSafe(global.AndroidBridge.getCheckpointsJson(), []);
+    },
+
+    restoreCheckpoint(id) {
+      if (!hasBridge()) return { ok: false, message: 'Unavailable' };
+      return parseJsonSafe(global.AndroidBridge.restoreCheckpointJson(String(id || '')), { ok: false });
     },
 
     notify(title, body) {
@@ -3228,21 +3416,24 @@ openProject = function(id) {
   const N = window.EchooNative;
   let lastUploadContents = [];
 
-  // Fallback models shown in dropdown when user has not signed in yet
-  const FALLBACK_MODELS = [
-    { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', family: 'Gemini', desc: 'Fast everyday assistant · Sign in to activate', supportsThinking: false, remainingPercent: null },
-    { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', family: 'Gemini', desc: 'Deep reasoning & coding · Sign in to activate', supportsThinking: true, remainingPercent: null },
-    { id: 'claude-sonnet-4-5-thinking', name: 'Claude Sonnet 4.5', family: 'Claude', desc: 'Extended thinking · Sign in to activate', supportsThinking: true, remainingPercent: null }
-  ];
+  // Custom BYOM API models & Agent Security/Rules stored locally
+  function getCustomApiModels() {
+    const arr = LS.get('customApiModels', []);
+    return Array.isArray(arr) ? arr : [];
+  }
+  function getAgentSecurity() {
+    const def = { approvalMode: 'auto', customRules: '', mcpUrl: '', webAccess: true };
+    return Object.assign(def, LS.get('agentSecurity', {}));
+  }
 
-  // Ensure saved model restores on startup
+  // Ensure saved model restores cleanly on startup
   const savedModelId = LS.get('curModel', '');
   const initAuth = N.getAuthState();
   if (initAuth.selectedModelId) curModel = initAuth.selectedModelId;
   else if (savedModelId) curModel = savedModelId;
-  else if (curModel === 'Astar') curModel = 'gemini-2.5-flash';
+  else if (curModel === 'Astar') curModel = '';
 
-  // Always override speechSynthesis.cancel on Android so Play/Stop button halts Fish.audio & native TTS cleanly
+  // Override speechSynthesis.cancel on Android so Play/Stop halts Fish.audio & native TTS cleanly
   if (N.isAndroid()) {
     window.speechSynthesis = window.speechSynthesis || {};
     window.speechSynthesis.cancel = () => { N.stopSpeak(); };
@@ -3250,10 +3441,39 @@ openProject = function(id) {
     window.speechSynthesis = { cancel() { N.stopSpeak(); } };
   }
 
-  /* ---------- 1. Markdown + Thinking Renderer ---------- */
+  /* ---------- 1. Multi-Color Markdown + Clickable File Opener ---------- */
+  function classifyCodeToken(rawCode) {
+    const s = String(rawCode || '').trim();
+    if (!s) return { cls: 'md-tok-cmd', isFile: false };
+    if (/^(exit\s+0|ok|pass(ed)?|granted|enabled|success|ready|true)$/i.test(s)) return { cls: 'md-tok-ok', isFile: false };
+    if (/^(exit\s+[1-9]\d*|err(or)?|fail(ed)?|denied|missing|blocked|40[0-9]|50[0-9])$/i.test(s)) return { cls: 'md-tok-err', isFile: false };
+    if (/^(\/sdcard\/|\/storage\/|\/data\/|file:\/\/)/.test(s) || /\.(apk|kt|java|py|js|ts|tsx|jsx|html?|css|json|xml|md|txt|sh|zip|pdf|png|jpe?g|webp|svg|gradle|kts)$/i.test(s)) {
+      return { cls: 'md-tok-file', isFile: true };
+    }
+    if (/^(v?\d+(\.\d+)+|[0-9]+(\.[0-9]+)?(%|ms|s|m|h|d|kb|mb|gb|b)?|[a-f0-9]{7,40})$/i.test(s) || /^(5h|weekly)$/i.test(s)) {
+      return { cls: 'md-tok-num', isFile: false };
+    }
+    return { cls: 'md-tok-cmd', isFile: false };
+  }
+
+  function highlightCodeSnippet(code, lang) {
+    let s = esc(code);
+    s = s.replace(/(&quot;[^&]*?&quot;|&#39;[^&]*?&#39;)/g, '<span class="hl-str">$1</span>');
+    s = s.replace(/(\/\/[^\n]*|#[^\n]*)/g, '<span class="hl-cmt">$1</span>');
+    s = s.replace(/\b(fun|val|var|class|object|data|return|if|else|for|while|when|import|package|const|let|function|async|await|def|try|catch|throw|new|true|false|null|suspend|private|public)\b/g, '<span class="hl-kw">$1</span>');
+    s = s.replace(/\b(\d+(?:\.\d+)?)\b/g, '<span class="hl-num">$1</span>');
+    return s;
+  }
+
   function formatInlineMd(text) {
     return esc(text)
-      .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener" data-ext="$2">$1</a>')
+      .replace(/\[([^\]]+)\]\((file:\/\/[^\s)]+|\/(?:sdcard|storage|data)[^\s)]+|https?:\/\/[^\s)]+)\)/g, (_, lbl, href) => {
+        if (href.startsWith('http://') || href.startsWith('https://')) {
+          return `<a href="${href}" target="_blank" rel="noopener" data-ext="${href}">${lbl}</a>`;
+        }
+        const fpath = href.replace(/^file:\/\//, '');
+        return `<a href="#" class="md-file-link" data-file-path="${fpath}">${lbl}</a>`;
+      })
       .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
       .replace(/~~([^~]+)~~/g, '<del>$1</del>')
       .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
@@ -3267,7 +3487,7 @@ openProject = function(id) {
       const id = '@@CODE' + blocks.length + '@@';
       const clean = code.replace(/\n$/, '');
       blocks.push(
-        `<div class="md-pre"><div class="md-pre-head"><span>${esc(lang || 'code')}</span><button type="button" class="md-copy">Copy</button></div><pre><code>${esc(clean)}</code></pre></div>`
+        `<div class="md-pre"><div class="md-pre-head"><span>${esc(lang || 'code')}</span><button type="button" class="md-copy">Copy</button></div><pre><code>${highlightCodeSnippet(clean, lang)}</code></pre></div>`
       );
       return '\n' + id + '\n';
     });
@@ -3275,7 +3495,12 @@ openProject = function(id) {
     const inlines = [];
     work = work.replace(/`([^`\n]+)`/g, (_, code) => {
       const id = '@@INL' + inlines.length + '@@';
-      inlines.push(`<code class="md-code">${esc(code)}</code>`);
+      const info = classifyCodeToken(code);
+      if (info.isFile) {
+        inlines.push(`<code class="md-tok ${info.cls}" data-file-path="${esc(code.trim())}">${esc(code)}</code>`);
+      } else {
+        inlines.push(`<code class="md-tok ${info.cls}">${esc(code)}</code>`);
+      }
       return id;
     });
 
@@ -3326,6 +3551,109 @@ openProject = function(id) {
     return html;
   };
 
+  window.openDiskEditor = function (filePath, content, readOnly = false) {
+    const pg = $('pgEditor');
+    if (!pg) return;
+    const name = String(filePath || '').split('/').pop() || 'File';
+    $('edTitle').textContent = name;
+    const ta = $('edText');
+    ta.value = content || '';
+    if (typeof lineNums === 'function') lineNums();
+    edFile = { diskPath: filePath };
+    const bar = $('edBar');
+    if (bar && !$('edDiskSave')) {
+      const saveBtn = document.createElement('button');
+      saveBtn.id = 'edDiskSave';
+      saveBtn.textContent = 'Save file';
+      saveBtn.style.cssText = 'margin-left:auto;background:var(--blue);color:#fff;font-weight:700;border-radius:8px;padding:4px 10px';
+      bar.appendChild(saveBtn);
+    }
+    if ($('edDiskSave')) {
+      $('edDiskSave').style.display = readOnly ? 'none' : '';
+      $('edDiskSave').onclick = () => {
+        if (!edFile || !edFile.diskPath) return;
+        const r = N.writeFile(edFile.diskPath, ta.value);
+        toast(r.ok ? 'Saved ' + name : (r.message || 'Save failed'));
+      };
+    }
+    openPage(pg);
+  };
+
+  window.openEchooFileSheet = function (rawPath) {
+    const cleanPath = String(rawPath || '').replace(/^file:\/\//, '').trim();
+    if (!cleanPath) return;
+    const name = cleanPath.split('/').pop() || cleanPath;
+    const lower = name.toLowerCase();
+    const isApk = lower.endsWith('.apk');
+    const isHtml = /\.html?$/i.test(lower);
+    const readInfo = N.isAndroid() ? N.readFile(cleanPath) : { ok: false };
+    const resolved = (readInfo && readInfo.path) || cleanPath;
+    const sizeTxt = readInfo && readInfo.ok && typeof readInfo.size === 'number'
+      ? (readInfo.size > 1048576 ? (readInfo.size / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(readInfo.size / 1024)) + ' KB')
+      : '';
+
+    openSheet(`
+      <h4>Open with · ${esc(name)}</h4>
+      <div class="muted" style="font-size:12px;margin-bottom:10px;word-break:break-all">${esc(resolved)}${sizeTxt ? ' · ' + sizeTxt : ''}</div>
+      ${isApk ? `<button class="row" id="foInstall"><b>Install app</b><small style="color:#22c55e;font-weight:700">Android Installer</small></button>` : ''}
+      ${isHtml ? `<button class="row" id="foPreview"><b>Live Preview</b><small>Run inside Echoo WebView</small></button>` : ''}
+      ${!isApk ? `<button class="row" id="foEditor">Code editor / View file<small>${readInfo.ok && readInfo.isText ? 'Editable' : 'Inspect'}</small></button>` : ''}
+      <button class="row" id="foSystem">${isApk ? 'Pick installer app' : 'View / Open with system app'}<small>Chooser</small></button>
+      <button class="row" id="foDownloads">Save copy to Downloads/Echoo/<small>Public export</small></button>
+      <button class="row" id="foShare">Share file<small>Android share sheet</small></button>
+      <button class="row" id="foCopy">Copy path</button>
+    `, s => {
+      const q = id => s.querySelector(id);
+      if (q('#foInstall')) q('#foInstall').onclick = () => {
+        closeSheet();
+        const res = N.openFile(resolved);
+        if (!res.ok && res.needsPermission === 'install_apk') {
+          toast('Allow Install Unknown Apps for Echoo');
+          N.requestPermission('install_apk');
+        } else if (!res.ok) {
+          toast(res.message || 'Could not launch installer');
+        }
+      };
+      if (q('#foPreview')) q('#foPreview').onclick = () => {
+        closeSheet();
+        if (typeof window.openEchooPreview === 'function') {
+          window.openEchooPreview(resolved, false, name);
+        }
+      };
+      if (q('#foEditor')) q('#foEditor').onclick = () => {
+        closeSheet();
+        if (readInfo.ok) {
+          if (readInfo.isText) window.openDiskEditor(resolved, readInfo.content || '');
+          else toast('Binary file (' + (sizeTxt || 'unknown size') + ') — try Open with system app');
+        } else {
+          toast(readInfo.message || 'File not found in workspace yet');
+        }
+      };
+      if (q('#foSystem')) q('#foSystem').onclick = () => {
+        closeSheet();
+        const res = N.openFile(resolved);
+        if (!res.ok) {
+          if (res.needsPermission === 'install_apk') N.requestPermission('install_apk');
+          toast(res.message || 'Unable to open externally');
+        }
+      };
+      if (q('#foDownloads')) q('#foDownloads').onclick = () => {
+        closeSheet();
+        const res = N.copyToDownloads(resolved);
+        toast(res.message || (res.ok ? 'Saved to Downloads/Echoo/' : 'Copy failed'));
+      };
+      if (q('#foShare')) q('#foShare').onclick = () => {
+        closeSheet();
+        const res = N.shareFile(resolved);
+        if (!res.ok) toast(res.message || 'Share failed');
+      };
+      if (q('#foCopy')) q('#foCopy').onclick = () => {
+        closeSheet();
+        copyText(resolved).then(() => toast('Path copied'));
+      };
+    });
+  };
+
   document.addEventListener('click', e => {
     const cp = e.target.closest('.md-copy');
     if (cp) {
@@ -3335,6 +3663,12 @@ openProject = function(id) {
         cp.textContent = 'Copied!';
         setTimeout(() => { cp.textContent = 'Copy'; }, 1400);
       });
+      return;
+    }
+    const fEl = e.target.closest('[data-file-path]');
+    if (fEl) {
+      e.preventDefault();
+      window.openEchooFileSheet(fEl.dataset.filePath);
       return;
     }
     const ext = e.target.closest('a[data-ext]');
@@ -3548,12 +3882,29 @@ openProject = function(id) {
     return '';
   }
 
+  function formatSizeBytes(bytes) {
+    const n = Number(bytes || 0);
+    if (!n) return '';
+    if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+    if (n >= 1024) return Math.round(n / 1024) + ' KB';
+    return n + ' B';
+  }
+
   function getActiveModelList() {
     const cached = N.getCachedModels();
-    if (cached && Array.isArray(cached.models) && cached.models.length > 0) {
-      return cached.models;
-    }
-    return FALLBACK_MODELS;
+    const serverModels = (cached && Array.isArray(cached.models)) ? cached.models : [];
+    const customList = getCustomApiModels().map(c => ({
+      id: 'byom:' + c.id,
+      name: c.name || c.model,
+      family: 'API',
+      desc: `${c.provider || 'Custom API'} · ${c.model}`,
+      supportsThinking: !!c.supportsThinking,
+      remainingPercent: null,
+      remainingText: 'API',
+      isCustomApi: true,
+      customConfig: c
+    }));
+    return [...serverModels, ...customList];
   }
 
   function updateTopbarModelLabel() {
@@ -3562,10 +3913,21 @@ openProject = function(id) {
     if (!active && list.length) {
       active = list[0];
       curModel = active.id;
+      LS.set('curModel', curModel);
+      if (!active.isCustomApi) N.setSelectedModel(curModel);
     }
-    const label = active ? active.name : (curModel || 'Select Model');
+    const auth = N.getAuthState();
+    const label = active ? active.name : (auth.isLoggedIn ? 'Syncing models…' : 'Sign in to Antigravity');
     if ($('modelName')) {
-      $('modelName').innerHTML = `<b>${esc(label)}</b>`;
+      let pillHtml = '';
+      if (active && !active.isCustomApi && (active.remainingText || typeof active.remainingPercent === 'number')) {
+        const pctNum = typeof active.remainingPercent === 'number' ? active.remainingPercent : parseFloat(active.remainingText);
+        const txt = active.remainingText || (pctNum + '%');
+        pillHtml = `<span class="mpill-q ${quotaClass(pctNum)}">${esc(txt)}</span>`;
+      } else if (active && active.isCustomApi) {
+        pillHtml = `<span class="mpill-q">API</span>`;
+      }
+      $('modelName').innerHTML = `<b>${esc(label)}</b>${pillHtml}`;
     }
   }
 
@@ -3599,24 +3961,34 @@ openProject = function(id) {
       html += `<div class="muted" style="font-size:11.5px;padding:4px 10px;color:#e5484d">${esc(modelsData.error)}</div>`;
     }
 
-    html += list.map(m => {
-      const pct = typeof m.remainingPercent === 'number'
-        ? Math.round(m.remainingPercent)
-        : (typeof m.remainingFraction === 'number' ? Math.round(m.remainingFraction * 100) : null);
-      const qHtml = pct != null
-        ? `<span class="mquota ${quotaClass(pct)}" title="${esc(m.resetTime || '')}">${pct}%${m.resetCountdown ? ' · ' + esc(m.resetCountdown) : ''}</span>`
-        : '';
-      const thinkBadge = m.supportsThinking ? '<span class="mbadge">Think</span>' : '';
-      const isSel = m.id === curModel;
-      return `<button type="button" class="mi ${isSel ? 'sel' : ''}" data-model="${esc(m.id)}">
-        <div class="mi-meta">
-          <div class="mname"><b>${esc(m.name)}</b>${thinkBadge}</div>
-          <div class="mdesc">${esc(m.desc || m.family || m.id)}</div>
-        </div>
-        ${qHtml}
-        <svg class="mcheck" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
-      </button>`;
-    }).join('');
+    if (!list.length) {
+      html += `<div class="muted" style="font-size:12px;padding:8px 10px">${auth.isLoggedIn ? 'Fetching active Antigravity models…' : 'Sign in above or add a Custom API model.'}</div>`;
+    } else {
+      html += list.map(m => {
+        const pct = typeof m.remainingPercent === 'number'
+          ? m.remainingPercent
+          : (typeof m.remainingFraction === 'number' ? +(m.remainingFraction * 100).toFixed(1) : null);
+        const qTxt = m.remainingText || (pct != null ? `${Math.round(pct)}%` : '');
+        const qHtml = qTxt
+          ? `<span class="mquota ${m.isCustomApi ? '' : quotaClass(pct)}" title="${esc(m.resetTime || '')}">${esc(qTxt)}${m.resetCountdown ? ' · ' + esc(m.resetCountdown) : ''}</span>`
+          : '';
+        const thinkBadge = m.supportsThinking ? '<span class="mbadge">Think</span>' : '';
+        const ctxBadge = m.contextLimit ? `<span class="mbadge">${Math.round(m.contextLimit / 1000)}k</span>` : '';
+        const isSel = m.id === curModel;
+        return `<button type="button" class="mi ${isSel ? 'sel' : ''}" data-model="${esc(m.id)}">
+          <div class="mi-meta">
+            <div class="mname"><b>${esc(m.name)}</b>${thinkBadge}${ctxBadge}</div>
+            <div class="mdesc">${esc(m.desc || m.family || m.id)}</div>
+          </div>
+          ${qHtml}
+          <svg class="mcheck" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
+        </button>`;
+      }).join('');
+    }
+
+    html += `<button type="button" class="mi" id="agAddByomQuick" style="border-top:1px dashed var(--line);margin-top:4px;opacity:.85">
+      <div class="mi-meta"><div class="mname"><b>+ Add Custom API Model</b></div><div class="mdesc">Connect OpenAI, OpenRouter, Groq or custom endpoint</div></div>
+    </button>`;
 
     inner.innerHTML = html;
 
@@ -3643,17 +4015,26 @@ openProject = function(id) {
       };
     }
 
+    const byomBtn = $('agAddByomQuick');
+    if (byomBtn) {
+      byomBtn.onclick = e => {
+        e.stopPropagation();
+        closeModel();
+        if (typeof window.openCustomApiManager === 'function') window.openCustomApiManager();
+      };
+    }
+
     inner.querySelectorAll('.mi[data-model]').forEach(btn => {
       btn.onclick = e => {
         e.stopPropagation();
         curModel = btn.dataset.model;
         LS.set('curModel', curModel);
-        N.setSelectedModel(curModel);
+        const picked = list.find(x => x.id === curModel);
+        if (picked && !picked.isCustomApi) N.setSelectedModel(curModel);
         updateTopbarModelLabel();
         renderModelDropdown();
         renderQuotaBox();
         closeModel();
-        const picked = list.find(x => x.id === curModel);
         toast('Model: ' + (picked ? picked.name : curModel));
       };
     });
@@ -3661,38 +4042,69 @@ openProject = function(id) {
     updateTopbarModelLabel();
   };
 
-  // Override renderQuotaBox to show real Antigravity selected model quota + local counters
-  const _origRenderQuotaBox = renderQuotaBox;
+  // Replace renderQuotaBox completely — NO fake 50/50 or 300/300 counters
   renderQuotaBox = function () {
-    _origRenderQuotaBox();
     const box = $('quotaMenuBox');
     if (!box) return;
     const auth = N.getAuthState();
-    const list = getActiveModelList();
-    const sel = list.find(m => m.id === curModel);
-    if (auth.isLoggedIn && sel && (typeof sel.remainingPercent === 'number' || typeof sel.remainingFraction === 'number')) {
-      const pct = typeof sel.remainingPercent === 'number'
-        ? Math.round(sel.remainingPercent)
-        : Math.round(sel.remainingFraction * 100);
-      const barCls = pct <= 19 ? 'low' : (pct <= 49 ? 'warn' : '');
-      const agHtml = `<div class="q-item" style="padding-bottom:7px;margin-bottom:7px;border-bottom:1px dashed var(--line)">
-        <div class="q-meta">
-          <span><b>${esc(sel.name)}</b>: <b>${pct}%</b> left</span>
-          <span class="muted">${esc(sel.resetCountdown || sel.resetTime || 'Live')}</span>
-        </div>
-        <div class="q-bar"><div class="q-fill ${barCls}" style="width:${pct}%"></div></div>
-      </div>`;
-      const qHead = box.querySelector('.q-head');
-      if (qHead) qHead.insertAdjacentHTML('afterend', agHtml);
-      else box.insertAdjacentHTML('afterbegin', agHtml);
+    const modelsData = N.getCachedModels();
+    const groups = (modelsData && Array.isArray(modelsData.quotaGroups)) ? modelsData.quotaGroups : [];
+
+    if (!auth.isLoggedIn) {
+      box.innerHTML = `<div class="q-head"><span>Antigravity Quotas</span><button type="button" class="q-edit" id="qSignInNow">Sign in</button></div>
+        <div class="muted" style="font-size:12px">Sign in with Google Antigravity to see real 5h &amp; Weekly quota limits.</div>`;
+      if ($('qSignInNow')) $('qSignInNow').onclick = e => { e.stopPropagation(); closeModel(); openAntigravityAuthSheet(); };
+      return;
     }
+
+    const header = `<div class="q-head"><span>Antigravity Live Quotas</span><button type="button" class="q-edit" id="qRefBtn">Refresh</button></div>`;
+    if (!groups.length) {
+      const list = getActiveModelList();
+      const sel = list.find(m => m.id === curModel && !m.isCustomApi);
+      if (sel && (sel.remainingText || typeof sel.remainingPercent === 'number')) {
+        const pct = typeof sel.remainingPercent === 'number' ? sel.remainingPercent : parseFloat(sel.remainingText);
+        box.innerHTML = header + `<div class="q-item">
+          <div class="q-meta"><span><b>${esc(sel.name)}</b>: <b>${esc(sel.remainingText || (pct + '%'))}</b> left</span><span class="muted">${esc(sel.resetCountdown || 'Live')}</span></div>
+          <div class="q-bar"><div class="q-fill ${quotaClass(pct)}" style="width:${Math.max(0, Math.min(100, pct))}%"></div></div>
+        </div>`;
+      } else {
+        box.innerHTML = header + `<div class="muted" style="font-size:12px">Tap Refresh to load latest account quota summary.</div>`;
+      }
+    } else {
+      const rowsHtml = groups.map(g => {
+        const b5 = g.fiveHour;
+        const bw = g.weekly;
+        const formatBar = (lbl, b) => {
+          if (!b) return '';
+          const p = typeof b.remainingFraction === 'number'
+            ? (b.remainingFraction >= 0.9995 ? '100%' : (b.remainingFraction <= 0.0005 ? '0%' : (b.remainingFraction * 100).toFixed(1) + '%'))
+            : (b.remainingPercent + '%');
+          return `<div class="q-item" style="margin-top:4px">
+            <div class="q-meta"><span>${lbl}: <b>${p}</b></span><span class="muted">${esc(b.resetCountdown || '')}</span></div>
+            <div class="q-bar"><div class="q-fill ${quotaClass(b.remainingPercent)}" style="width:${b.remainingPercent}%"></div></div>
+          </div>`;
+        };
+        return `<div class="q-grp">
+          <div class="q-grp-t"><span>${esc(g.label || g.groupId)}</span><span class="muted">${g.remainingPercent != null ? g.remainingPercent + '% avail' : ''}</span></div>
+          ${formatBar('5h window', b5)}
+          ${formatBar('Weekly', bw)}
+        </div>`;
+      }).join('');
+      box.innerHTML = header + rowsHtml;
+    }
+
+    if ($('qRefBtn')) $('qRefBtn').onclick = e => {
+      e.stopPropagation();
+      N.fetchModels(true);
+      toast('Syncing live Antigravity quotas…');
+    };
   };
 
-  // Subscribe to native Auth & Models updates
   N.onAuthChange(() => {
     paintProfile();
     renderModelDropdown();
     renderQuotaBox();
+    if (typeof window.syncChatPermBanner === 'function') window.syncChatPermBanner();
     const sheet = $('sheet');
     if (sheet && sheet.classList.contains('show') && sheet.dataset.agAuth === '1') {
       renderAuthSheetContent(sheet);
@@ -3704,8 +4116,9 @@ openProject = function(id) {
 
   N.onModelsChange(data => {
     if (data && Array.isArray(data.models) && data.models.length > 0) {
-      if (!data.models.some(m => m.id === curModel)) {
-        curModel = data.models[0].id;
+      const all = getActiveModelList();
+      if (!all.some(m => m.id === curModel)) {
+        curModel = data.defaultModelId || data.models[0].id;
         LS.set('curModel', curModel);
         N.setSelectedModel(curModel);
       }
@@ -3715,7 +4128,12 @@ openProject = function(id) {
   });
 
   N.onPermissionsChange(() => {
+    if (typeof window.syncChatPermBanner === 'function') window.syncChatPermBanner();
     if ($('pgPerms').classList.contains('open')) renderPerms();
+    if ($('pgAgent').classList.contains('open')) renderAgent();
+    if ($('pgSub').classList.contains('open') && $('subB')?.dataset.kind === 'workspace') {
+      if (typeof window.renderWorkspaceExplorer === 'function') window.renderWorkspaceExplorer();
+    }
   });
 
   const _origCloseSheet = closeSheet;
@@ -3724,7 +4142,6 @@ openProject = function(id) {
     _origCloseSheet();
   };
 
-  // Refresh models/quotas whenever user opens model menu
   $('modelBtn').onclick = e => {
     e.stopPropagation();
     const open = !$('modelMenu').classList.contains('show');
@@ -3741,7 +4158,7 @@ openProject = function(id) {
     }
   };
 
-  /* ---------- 5. Real File Reading & Antigravity SSE Streaming Chat ---------- */
+  /* ---------- 5. Agent Timeline UI, Real Tools, File Sync & SSE Streaming Chat ---------- */
   const _origHandleFiles = handleFiles;
   handleFiles = function (list) {
     [...list].forEach(f => {
@@ -3757,7 +4174,6 @@ openProject = function(id) {
     if (list.length) toast(list.length + ' file(s) attached');
   };
 
-  // Replace change listeners attached cleanly using replace or capture
   ['photoInput', 'cameraInput', 'audioInput', 'fileInput'].forEach(id => {
     const el = $(id);
     if (!el) return;
@@ -3780,34 +4196,351 @@ openProject = function(id) {
     return parts.join('');
   }
 
+  function buildEnvSnapshotJson() {
+    const sec = getAgentSecurity();
+    const fish = N.getFishConfig ? N.getFishConfig() : {};
+    const p = getActiveProject();
+    return JSON.stringify({
+      userName: userName(),
+      theme: P.theme,
+      deepThink: !!deep,
+      computeMode: computeCfg ? computeCfg.mode : 'local',
+      githubRepo: computeCfg ? computeCfg.repo : '',
+      githubBranch: computeCfg ? computeCfg.branch : '',
+      activeProject: p ? { id: p.id, name: p.name, repoUrl: p.repoUrl || '', fileCount: (p.files || []).length } : null,
+      fishVoice: fish.voiceName || '',
+      fishModel: fish.model || '',
+      fishEnabled: fish.enabled !== false,
+      approvalMode: sec.approvalMode || 'auto',
+      mcpUrl: sec.mcpUrl || ''
+    });
+  }
+
   function buildSystemPrompt() {
     const p = getActiveProject();
+    const sec = getAgentSecurity();
     const parts = [
-      `You are Echoo, a helpful Android AI assistant powered by Antigravity.`,
       `Address the user as ${userName()} when natural.`,
-      `Active folder: ${p.name}` + (p.repoUrl ? ` (GitHub repo: ${p.repoUrl}, ${p.files.length} files loaded)` : '')
+      `Active folder: ${p.name}` + (p.repoUrl ? ` (GitHub repo: ${p.repoUrl}, ${p.files.length} files loaded)` : ' (Default local workspace: /sdcard/Echoo when granted)')
     ];
     if (p.files && p.files.length && p.id !== 'default') {
-      parts.push(`Project files available: ${p.files.slice(0, 20).map(f => f.name).join(', ')}`);
+      parts.push(`Project files: ${p.files.slice(0, 24).map(f => f.name).join(', ')}`);
+    }
+    if (sec.customRules && sec.customRules.trim()) {
+      parts.push(`User Custom Agent Rules:\n${sec.customRules.trim()}`);
+    }
+    if (sec.mcpUrl && sec.mcpUrl.trim()) {
+      parts.push(`Configured MCP Endpoint: ${sec.mcpUrl.trim()}`);
     }
     return parts.join('\n');
   }
 
-  function renderAssistantBubble(box, msgNode, outText, thoughtText, isStreaming) {
-    let html = '';
-    if (thoughtText) {
-      html += `<details class="think-box" ${isStreaming && !outText ? 'open' : ''}>
-        <summary class="think-summary">${isStreaming && !outText ? 'Thinking…' : 'Thought process'}</summary>
-        <div class="think-body">${esc(thoughtText)}</div>
-      </details>`;
+  window.syncChatPermBanner = function () {
+    const ws = $('workspace');
+    if (!ws || !N.isAndroid()) return;
+    let bar = $('chatPermBanner');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'chatPermBanner';
+      const msgs = $('messages');
+      if (msgs && msgs.parentNode) msgs.parentNode.insertBefore(bar, msgs);
+      else ws.prepend(bar);
     }
-    if (outText) {
-      html += `<div class="md-answer">${window.renderMarkdown(outText)}</div>`;
-    } else if (isStreaming && !thoughtText) {
-      html += '<div class="hlines" style="width:200px;padding:6px 0"><i></i><i></i><i></i></div>';
+    const st = N.getPermissions();
+    const dismissed = sessionStorage.getItem('echoo.dismissPermBar') === '1';
+    if (st.storage && st.installApk) {
+      bar.classList.remove('show');
+      bar.innerHTML = '';
+      return;
     }
-    box.innerHTML = html;
-    if (msgNode) msgNode.dataset.rawText = outText || '';
+    if (dismissed) {
+      bar.classList.remove('show');
+      return;
+    }
+    const missing = [];
+    if (!st.storage) missing.push(['storage', 'Storage (/sdcard/Echoo)']);
+    if (!st.installApk) missing.push(['install_apk', 'Install APKs']);
+    bar.classList.add('show');
+    bar.innerHTML = `<span style="flex:1;min-width:0"><b>Permissions needed:</b> ${missing.map(x => esc(x[1])).join(' · ')}</span>
+      ${!st.storage ? `<button type="button" class="pill" id="cbGrantStor" style="background:var(--blue);color:#fff;border:0">Grant Storage</button>` : ''}
+      ${st.storage && !st.installApk ? `<button type="button" class="pill" id="cbGrantApk" style="background:var(--blue);color:#fff;border:0">Allow APKs</button>` : ''}
+      <button type="button" class="pill" id="cbHide" style="padding:4px 8px">✕</button>`;
+    if ($('cbGrantStor')) $('cbGrantStor').onclick = () => N.requestPermission('storage');
+    if ($('cbGrantApk')) $('cbGrantApk').onclick = () => N.requestPermission('install_apk');
+    if ($('cbHide')) $('cbHide').onclick = () => {
+      sessionStorage.setItem('echoo.dismissPermBar', '1');
+      bar.classList.remove('show');
+    };
+  };
+
+  function formatDurationLabel(ms) {
+    const v = Math.max(1, Number(ms || 0));
+    if (v < 1000) return `${Math.round(v)}ms`;
+    const totalSec = Math.floor(v / 1000);
+    if (totalSec < 60) {
+      const dec = (v / 1000).toFixed(1).replace(/\.0$/, '');
+      return `${dec}s`;
+    }
+    const mins = Math.floor(totalSec / 60);
+    const secs = totalSec % 60;
+    return `${mins}m ${secs}s`;
+  }
+
+  const AG_CHEV_SVG = `<svg class="ag-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>`;
+  const AG_BRAIN_SVG = `<svg class="ag-th-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96.44A2.5 2.5 0 0 1 4.5 16a2.5 2.5 0 0 1-.42-4.96 2.5 2.5 0 0 1 2.42-4.08A2.5 2.5 0 0 1 9.5 2Z"/><path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96.44A2.5 2.5 0 0 0 19.5 16a2.5 2.5 0 0 0 .42-4.96 2.5 2.5 0 0 0-2.42-4.08A2.5 2.5 0 0 0 14.5 2Z"/></svg>`;
+  const AG_CLOCK_SVG = `<svg style="width:14px;height:14px;flex-shrink:0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`;
+
+  function toolSvgFor(type) {
+    switch (type) {
+      case 'edit':
+      case 'write':
+        return `<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>`;
+      case 'read':
+        return `<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h5"/>`;
+      case 'list':
+        return `<path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>`;
+      case 'shell':
+        return `<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="m7 9 3 3-3 3M13 15h4"/>`;
+      case 'search':
+        return `<circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/>`;
+      case 'web':
+      case 'preview':
+        return `<circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18"/>`;
+      case 'perm':
+      case 'env':
+        return `<path d="M12 3 5 6v6c0 4 3 7 7 9 4-2 7-5 7-9V6z"/>`;
+      default:
+        return `<path d="M14.5 6.5a4 4 0 0 0 5 5L11 20l-3-3 8.5-8.5a4 4 0 0 0-1-5z"/>`;
+    }
+  }
+
+  function renderPermChecklistCardHtml(reason) {
+    const st = N.getPermissions();
+    const auth = N.getAuthState();
+    const rows = [
+      ['Antigravity Account', !!auth.isLoggedIn, auth.isLoggedIn ? (auth.email || 'Signed in') : 'Sign in required', 'login'],
+      ['All-Files Storage (/sdcard/Echoo)', !!st.storage, st.storage ? 'Public workspace active' : 'Tap Grant to unlock /sdcard/Echoo', 'storage'],
+      ['Install Apps (APKs)', !!st.installApk, st.installApk ? 'Allowed' : 'Needed to install generated APKs', 'install_apk'],
+      ['Microphone (Voice & Live)', !!st.mic, st.mic ? 'Granted' : 'Tap to allow speech input', 'mic'],
+      ['Notifications', !!st.notifications, st.notifications ? 'Granted' : 'Tap to allow task alerts', 'notifications']
+    ];
+    return `<div class="ag-perm-card">
+      <div class="ag-perm-hdr"><span>Antigravity Environment &amp; Permissions Checklist</span><span class="muted" style="font-size:11.5px">Live</span></div>
+      ${reason ? `<div class="muted" style="font-size:12px;margin-bottom:6px">${esc(reason)}</div>` : ''}
+      ${rows.map(([label, ok, desc, kind]) => `
+        <div class="ag-perm-row">
+          <span class="ag-perm-dot ${ok ? 'ok' : ''}"></span>
+          <div style="flex:1;min-width:0"><b>${esc(label)}</b><div class="muted" style="font-size:11.5px">${esc(desc)}</div></div>
+          ${ok ? '<span class="md-tok md-tok-ok">Ready</span>' : `<button type="button" class="pill" data-req-perm="${kind}">Grant</button>`}
+        </div>`).join('')}
+    </div>`;
+  }
+
+  function renderAssistantTimeline(box, msgNode, steps, meta, isStreaming, rerenderCb) {
+    if (!box) return;
+    const list = Array.isArray(steps) ? steps : [];
+    const textAccum = list.filter(s => s.kind === 'text').map(s => s.text || '').join('\n\n').trim();
+    if (msgNode) msgNode.dataset.rawText = textAccum;
+
+    if (!list.length && isStreaming) {
+      box.innerHTML = `<div class="ag-timeline"><div class="ag-step"><div class="ag-th-head">${AG_BRAIN_SVG}<span class="ag-th-title shim">Thinking…</span></div></div></div>`;
+      return;
+    }
+
+    const htmlParts = list.map((s, idx) => {
+      if (s.kind === 'thought') {
+        const elapsedMs = s.durationMs || Math.max(1000, Date.now() - (s.startedAt || Date.now()));
+        const sec = Math.max(1, Math.round(elapsedMs / 1000));
+        const oneLine = String(s.text || '').replace(/\s+/g, ' ').trim();
+        const isOpen = !!s.open;
+        return `<div class="ag-step" data-step-idx="${idx}" data-open="${isOpen ? '1' : '0'}">
+          <button type="button" class="ag-th-head" data-toggle-step="${idx}">
+            ${AG_CHEV_SVG}${AG_BRAIN_SVG}
+            <span class="ag-th-title">Thought for ${sec}s</span>
+            <span class="ag-th-dot">·</span>
+            <span class="ag-th-prev">${esc(oneLine)}</span>
+          </button>
+          ${isOpen ? `<div class="ag-th-body">${esc(s.text || '')}<div class="ag-th-foot">${AG_CLOCK_SVG}<span>Thought for ${sec}s</span></div></div>` : ''}
+        </div>`;
+      }
+
+      if (s.kind === 'tool') {
+        const isRunning = s.status === 'running';
+        const isErr = s.status === 'error';
+        const isOpen = !!s.open;
+        const icoCls = isRunning ? 'run' : (isErr ? 'err' : (s.toolType === 'env' ? 'env' : ''));
+        const durTxt = !isRunning && s.durationMs ? `<span class="ag-tl-dur">${formatDurationLabel(s.durationMs)}</span>` : '';
+        const exitTxt = typeof s.exitCode === 'number'
+          ? `<span class="ag-tl-exit ${s.exitCode === 0 ? 'ok' : 'fail'}">exit ${s.exitCode}</span>`
+          : '';
+        const fileTarget = (s.fileOp && (s.fileOp.absPath || s.fileOp.path)) ||
+          ((s.toolType === 'read' || s.toolType === 'write' || s.toolType === 'edit') ? s.target : '');
+
+        return `<div class="ag-step" data-step-idx="${idx}" data-open="${isOpen ? '1' : '0'}">
+          <button type="button" class="ag-tl-head" data-toggle-step="${idx}">
+            ${AG_CHEV_SVG}
+            <svg class="ag-tl-ico ${icoCls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${toolSvgFor(s.toolType)}</svg>
+            <span class="ag-tl-verb">${esc(s.verb || s.name || 'Tool')}</span>
+            <span class="ag-tl-tgt">${esc(s.target || '')}</span>
+            ${durTxt}${exitTxt}
+          </button>
+          ${isOpen ? `<div class="ag-tl-body">
+            <pre class="ag-tl-out">${esc(s.output || (isRunning ? 'Running…' : '(no output)'))}</pre>
+            <div class="ag-tl-acts">
+              ${fileTarget ? `<button type="button" class="pill" data-file-path="${esc(fileTarget)}">Open / Install / Edit</button>` : ''}
+              <button type="button" class="pill" data-copy-step="${idx}">Copy output</button>
+            </div>
+          </div>` : ''}
+        </div>`;
+      }
+
+      if (s.kind === 'file_card') {
+        const icon = s.isApk ? '📦' : (s.isHtml ? '🌐' : '📄');
+        const btnLabel = s.isApk ? 'Install app' : (s.isHtml ? 'Preview / Open' : 'Open with');
+        return `<button type="button" class="ag-file-card" data-file-path="${esc(s.path || '')}">
+          <div class="ag-file-ico">${icon}</div>
+          <div class="ag-file-meta">
+            <b>${esc(s.name || 'File')}</b>
+            <small>${s.size ? formatSizeBytes(s.size) + ' · ' : ''}${esc(s.label || s.path || '')}</small>
+          </div>
+          <span class="ag-file-btn">${btnLabel}</span>
+        </button>`;
+      }
+
+      if (s.kind === 'permission_checklist') {
+        return renderPermChecklistCardHtml(s.reason || '');
+      }
+
+      if (s.kind === 'error') {
+        return `<div class="ag-err-card">
+          <div class="ag-err-top">
+            <span>⚠ Agent Execution Error</span>
+            <button type="button" class="pill" style="margin-left:auto" data-copy-err="${idx}">Copy</button>
+          </div>
+          <div class="ag-err-msg">${esc(s.message || 'Execution failed')}</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
+            <button type="button" class="pill" onclick="openAntigravityAuthSheet()">Check Account</button>
+            <button type="button" class="pill" onclick="openPerms()">Permissions</button>
+          </div>
+        </div>`;
+      }
+
+      if (s.kind === 'text' && s.text) {
+        return `<div class="ag-step md-answer">${window.renderMarkdown(s.text)}</div>`;
+      }
+      return '';
+    });
+
+    let footerHtml = '';
+    if (!isStreaming && meta && (meta.totalTokens || meta.durationMs)) {
+      const mInfo = getActiveModelList().find(x => x.id === (meta.modelId || curModel));
+      const mName = (mInfo && mInfo.name) || meta.modelId || curModel || '';
+      const chips = [];
+      if (meta.promptTokens) chips.push(`<span class="ag-m-in">↓ ${(meta.promptTokens >= 1000 ? (meta.promptTokens / 1000).toFixed(1) + 'k' : meta.promptTokens)}</span>`);
+      if (meta.outputTokens) chips.push(`<span class="ag-m-out">↑ ${(meta.outputTokens >= 1000 ? (meta.outputTokens / 1000).toFixed(1) + 'k' : meta.outputTokens)}</span>`);
+      if (meta.totalTokens) {
+        const totStr = meta.totalTokens >= 1000 ? (meta.totalTokens / 1000).toFixed(1) + 'k' : String(meta.totalTokens);
+        const pctLeft = meta.contextPercent ? ` (${meta.contextPercent}%)` : '';
+        chips.push(`<span class="ag-m-tot">⚡ ${totStr}${pctLeft}</span>`);
+      }
+      if (meta.durationMs) chips.push(`<span>⏱ ${formatDurationLabel(meta.durationMs)}</span>`);
+      if (mName) chips.push(`<span>${esc(mName)}</span>`);
+      if (chips.length) footerHtml = `<div class="ag-metrics">${chips.join('')}</div>`;
+    }
+
+    box.innerHTML = `<div class="ag-timeline">${htmlParts.join('')}${footerHtml}</div>`;
+
+    box.querySelectorAll('[data-toggle-step]').forEach(btn => {
+      btn.onclick = () => {
+        const i = +btn.dataset.toggleStep;
+        if (list[i]) {
+          list[i].open = !list[i].open;
+          list[i].userToggled = true;
+          renderAssistantTimeline(box, msgNode, list, meta, isStreaming, rerenderCb);
+          rerenderCb && rerenderCb();
+        }
+      };
+    });
+    box.querySelectorAll('[data-copy-step]').forEach(btn => {
+      btn.onclick = e => {
+        e.stopPropagation();
+        const item = list[+btn.dataset.copyStep];
+        copyText((item && item.output) || '').then(() => toast('Output copied'));
+      };
+    });
+    box.querySelectorAll('[data-copy-err]').forEach(btn => {
+      btn.onclick = e => {
+        e.stopPropagation();
+        const item = list[+btn.dataset.copyErr];
+        copyText((item && item.message) || '').then(() => toast('Error copied'));
+      };
+    });
+    box.querySelectorAll('[data-req-perm]').forEach(btn => {
+      btn.onclick = () => {
+        const k = btn.dataset.reqPerm;
+        if (k === 'login') openAntigravityAuthSheet();
+        else N.requestPermission(k);
+      };
+    });
+  }
+
+  function applyProjectFileOp(fileOp) {
+    if (!fileOp || !fileOp.path) return;
+    const p = projects.find(x => x.id === (openProjId || activeProjId));
+    if (!p || p.id === 'default') return;
+    const name = String(fileOp.path).replace(/^\/+/, '');
+    const existing = (p.files || []).find(f => f.name === name);
+    if (existing) existing.content = fileOp.content || '';
+    else {
+      p.files = p.files || [];
+      p.files.push({ name, content: fileOp.content || '' });
+    }
+    if (typeof markDirty === 'function') markDirty(p, name);
+    save.projects();
+    if ($('pgProject') && $('pgProject').classList.contains('open')) {
+      renderFiles();
+      renderPrev();
+    }
+  }
+
+  function handleUiAction(action, steps) {
+    if (!action || !action.type) return;
+    if (action.type === 'file_card') {
+      const existing = steps.find(x => x.kind === 'file_card' && x.path === action.path);
+      if (!existing && (action.isApk || action.isHtml || action.label === '' || action.label === 'Presented' || action.label === 'Created/updated file')) {
+        // Attach card prominently for APKs, HTML files, or explicit present_file calls
+        if (action.isApk || action.isHtml || !action.label || action.label !== 'Edited file') {
+          steps.push({ kind: 'file_card', name: action.name, path: action.path, size: action.size, label: action.label, isApk: !!action.isApk, isHtml: !!action.isHtml });
+        }
+      }
+      return;
+    }
+    if (action.type === 'permission_checklist') {
+      steps.push({ kind: 'permission_checklist', focus: action.focus || 'storage', reason: action.reason || '' });
+      return;
+    }
+    if (action.type === 'open_preview') {
+      if (typeof window.openEchooPreview === 'function') {
+        window.openEchooPreview(action.target, !!action.isUrl, action.title || 'Live Preview');
+      }
+      return;
+    }
+    if (action.type === 'update_setting') {
+      const k = action.key, v = String(action.value || '').toLowerCase();
+      if (k === 'theme' && (v === 'dark' || v === 'light' || v === 'system')) {
+        P.theme = v; saveP(); applyLook(); toast('Theme: ' + v);
+      } else if (k === 'deep_think') {
+        deep = v === 'true' || v === 'on' || v === '1'; syncSend(); toast('Deep Think: ' + (deep ? 'On' : 'Off'));
+      } else if (k === 'notif') {
+        P.notif = v === 'true' || v === 'on' || v === '1'; saveP(); toast('Notifications: ' + (P.notif ? 'On' : 'Off'));
+      } else if (k === 'approval_mode') {
+        const sec = getAgentSecurity(); sec.approvalMode = v; LS.set('agentSecurity', sec); toast('Security mode: ' + v);
+      } else if (k === 'tts_enabled') {
+        const fc = N.getFishConfig(); N.setFishSettings(v === 'true' || v === 'on', fc.model, ''); toast('Voice TTS: ' + v);
+      } else if (k === 'voice_id') {
+        N.setFishVoice(action.value, action.value); toast('Voice updated');
+      }
+    }
   }
 
   const _origSend = send;
@@ -3827,17 +4560,19 @@ openProject = function(id) {
       });
     }
 
+    const activeModelObj = getActiveModelList().find(x => x.id === curModel);
+    const isByom = !!(activeModelObj && activeModelObj.isCustomApi);
     const auth = N.getAuthState();
     const m = node || addMessage('assistant', '');
     const box = m.querySelector('.atext');
     const old = m.querySelector('.actions');
     old && old.remove();
 
-    if (!auth.isLoggedIn) {
+    if (!auth.isLoggedIn && !isByom) {
       m.dataset.rawText = 'Please sign in with Google (Antigravity) to generate responses.';
       box.innerHTML = `<div class="md-cta">
         <b>Connect Google Antigravity</b>
-        <p>Sign in with your Google account to unlock Gemini &amp; Claude models, streaming answers, and real quota tracking.</p>
+        <p>Sign in with your Google account to unlock live Gemini &amp; Claude models, agent workspace tools in /sdcard/Echoo, and real quota tracking.</p>
         <button type="button" class="bigbtn" onclick="openAntigravityAuthSheet()">Continue with Google</button>
       </div>`;
       return;
@@ -3845,10 +4580,9 @@ openProject = function(id) {
 
     recordModelUsage(deep ? 2 : 1);
 
-    // Build recent multi-turn conversation history (excluding the empty placeholder or duplicate last turn)
     let history = [];
     if (!ghost && cur && Array.isArray(cur.msgs)) {
-      const prior = cur.msgs.slice(0, -1); // exclude just-pushed user turn because we append promptWithFiles
+      const prior = cur.msgs.slice(0, -1);
       history = prior.slice(-18).map(msg => ({
         role: msg.r === 'assistant' ? 'assistant' : 'user',
         text: msg.t || ''
@@ -3856,11 +4590,19 @@ openProject = function(id) {
     }
     history.push({ role: 'user', text: promptWithFiles });
 
-    let out = '';
-    let thought = '';
+    const steps = [];
+    let finalMeta = null;
     let finished = false;
     let renderScheduled = false;
     const ws = $('workspace');
+
+    function finalizeActiveThought() {
+      const last = steps[steps.length - 1];
+      if (last && last.kind === 'thought' && !last.durationMs) {
+        last.durationMs = Math.max(1000, Date.now() - (last.startedAt || Date.now()));
+        if (!last.userToggled) last.open = false;
+      }
+    }
 
     function scheduleRender() {
       if (renderScheduled || finished) return;
@@ -3868,73 +4610,149 @@ openProject = function(id) {
       setTimeout(() => {
         renderScheduled = false;
         if (finished) return;
-        const nearBottom = ws && (ws.scrollHeight - ws.scrollTop - ws.clientHeight < 120);
-        renderAssistantBubble(box, m, out, thought, true);
+        const nearBottom = ws && (ws.scrollHeight - ws.scrollTop - ws.clientHeight < 140);
+        renderAssistantTimeline(box, m, steps, null, true);
         if (nearBottom && ws) ws.scrollTop = ws.scrollHeight;
       }, 65);
     }
 
-    function finish(stopped, errMsg) {
+    const tickTimer = setInterval(() => {
+      if (finished) { clearInterval(tickTimer); return; }
+      const last = steps[steps.length - 1];
+      if (last && last.kind === 'thought' && !last.durationMs) scheduleRender();
+    }, 1000);
+
+    function finish(stopped, errMsg, doneData) {
       if (finished) return;
       finished = true;
+      clearInterval(tickTimer);
       gen = null;
       setGen(false);
+      finalizeActiveThought();
+      finalMeta = doneData || finalMeta;
 
       if (errMsg) {
-        const display = out
-          ? out + `\n\n> ⚠️ **Stream stopped:** ${errMsg}`
-          : `**Error:** ${errMsg}`;
-        renderAssistantBubble(box, m, display, thought, false);
-        if (!out) {
-          box.insertAdjacentHTML('beforeend', `<div style="margin-top:8px"><button type="button" class="pill" onclick="openAntigravityAuthSheet()">Check Account / Retry</button></div>`);
+        steps.push({ kind: 'error', message: errMsg });
+        renderAssistantTimeline(box, m, steps, finalMeta, false);
+        if (!ghost && cur) {
+          const outText = steps.filter(x => x.kind === 'text').map(x => x.text).join('\n\n');
+          cur.msgs.push({ r: 'assistant', t: outText, steps: JSON.parse(JSON.stringify(steps)), meta: finalMeta });
+          save.chats();
         }
         return;
       }
 
-      if (!out && stopped) {
+      const outText = steps.filter(x => x.kind === 'text').map(x => x.text).join('\n\n').trim();
+      if (!steps.length && stopped) {
         m.dataset.rawText = '';
         box.textContent = '⏹ Stopped';
         return;
       }
 
-      renderAssistantBubble(box, m, out, thought, false);
-      if (out) {
-        mountActions(m, out);
-        if (!ghost && cur) {
-          cur.msgs.push({ r: 'assistant', t: out, thought: thought || undefined });
-          save.chats();
-        }
-        if (P.notif && document.hidden) {
-          N.notify('Echoo replied', out.slice(0, 120));
-        }
+      renderAssistantTimeline(box, m, steps, finalMeta, false, () => {
+        if (!ghost && cur) save.chats();
+      });
+
+      if (outText) {
+        mountActions(m, outText);
+        if (P.notif && document.hidden) N.notify('Echoo replied', outText.slice(0, 120));
+      }
+      if (!ghost && cur && (outText || steps.length)) {
+        cur.msgs.push({ r: 'assistant', t: outText, steps: JSON.parse(JSON.stringify(steps)), meta: finalMeta });
+        save.chats();
       }
       if (ws) ws.scrollTop = ws.scrollHeight;
     }
 
-    renderAssistantBubble(box, m, '', '', true);
+    renderAssistantTimeline(box, m, steps, null, true);
     setGen(true);
 
+    const p = getActiveProject();
+    const sec = getAgentSecurity();
     const handle = N.streamChat({
       sessionId: cur ? String(cur.id) : 'ghost',
-      modelId: curModel,
+      modelId: isByom ? activeModelObj.customConfig.model : curModel,
       deepThink: deep,
+      enableTools: !isByom,
       systemPrompt: buildSystemPrompt(),
+      projectId: p ? p.id : 'default',
+      projectName: p ? p.name : 'Default',
+      isGitHub: !!(p && p.repoUrl),
+      projectFiles: p && p.id !== 'default' ? (p.files || []) : [],
+      approvalMode: sec.approvalMode || 'auto',
+      contextLimit: (activeModelObj && activeModelObj.contextLimit) || 0,
+      envContext: buildEnvSnapshotJson(),
+      customApi: isByom ? activeModelObj.customConfig : null,
       messages: history,
-      onThought(chunk) { thought += chunk; scheduleRender(); },
-      onText(chunk) { out += chunk; scheduleRender(); },
-      onDone() { finish(false, null); },
-      onError(errMsg) { finish(false, errMsg); }
+      onThought(chunk) {
+        let last = steps[steps.length - 1];
+        if (!last || last.kind !== 'thought' || last.durationMs) {
+          last = { kind: 'thought', text: '', startedAt: Date.now(), open: false, userToggled: false };
+          steps.push(last);
+        }
+        last.text += chunk;
+        scheduleRender();
+      },
+      onTool(d) {
+        finalizeActiveThought();
+        if (d.fileOp) applyProjectFileOp(d.fileOp);
+        const existing = d.id ? steps.find(x => x.kind === 'tool' && x.id === d.id) : null;
+        if (existing) {
+          Object.assign(existing, {
+            toolType: d.toolType || existing.toolType,
+            verb: d.verb || existing.verb,
+            target: d.target || existing.target,
+            status: d.status || 'done',
+            durationMs: d.durationMs || existing.durationMs,
+            output: d.output || existing.output,
+            exitCode: typeof d.exitCode === 'number' ? d.exitCode : existing.exitCode,
+            fileOp: d.fileOp || existing.fileOp
+          });
+        } else {
+          steps.push({
+            kind: 'tool',
+            id: d.id || makeId('tl'),
+            name: d.name || '',
+            toolType: d.toolType || 'shell',
+            verb: d.verb || d.name || 'Tool',
+            target: d.target || '',
+            status: d.status || 'running',
+            durationMs: d.durationMs || 0,
+            output: d.output || '',
+            exitCode: typeof d.exitCode === 'number' ? d.exitCode : undefined,
+            fileOp: d.fileOp || null,
+            open: false
+          });
+        }
+        scheduleRender();
+      },
+      onUi(action) {
+        handleUiAction(action, steps);
+        scheduleRender();
+      },
+      onText(chunk) {
+        finalizeActiveThought();
+        let last = steps[steps.length - 1];
+        if (!last || last.kind !== 'text') {
+          last = { kind: 'text', text: '' };
+          steps.push(last);
+        }
+        last.text += chunk;
+        scheduleRender();
+      },
+      onDone(doneData) { finish(false, null, doneData); },
+      onError(errMsg) { finish(false, errMsg, null); }
     });
 
     gen = {
       stop() {
         handle.stop();
-        finish(true, null);
+        finish(true, null, null);
       }
     };
   };
 
-  // Override loadChat so saved chats render rich Markdown + saved Thinking blocks
+  // Override loadChat to restore complete chronological Agent Timeline (Thoughts + Tools + Files + Metrics)
   loadChat = function (id) {
     const c = chats.find(x => x.id === id);
     if (!c) return;
@@ -3953,8 +4771,14 @@ openProject = function(id) {
       const n = addMessage(msg.r, msg.t || '');
       if (msg.r === 'assistant') {
         const box = n.querySelector('.atext');
-        renderAssistantBubble(box, n, msg.t || '', msg.thought || '', false);
-        mountActions(n, msg.t || '');
+        const restoredSteps = Array.isArray(msg.steps) && msg.steps.length
+          ? msg.steps
+          : [
+              ...(msg.thought ? [{ kind: 'thought', text: msg.thought, durationMs: 1000, open: false }] : []),
+              ...(msg.t ? [{ kind: 'text', text: msg.t }] : [])
+            ];
+        renderAssistantTimeline(box, n, restoredSteps, msg.meta || null, false, () => save.chats());
+        if (msg.t) mountActions(n, msg.t);
       }
     });
     setTitleUI();
@@ -4320,14 +5144,39 @@ openProject = function(id) {
       <button type="button" class="iconbtn" id="pvOvClose" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
       <h4 id="pvOvTitle">Preview</h4>
     </div>
-    <iframe class="pv-frame" id="pvOvFrame" sandbox="allow-scripts allow-modals"></iframe>`;
+    <iframe class="pv-frame" id="pvOvFrame" sandbox="allow-scripts allow-modals allow-same-origin allow-forms"></iframe>`;
     document.body.appendChild(ov);
     $('pvOvClose').onclick = () => {
       ov.classList.remove('open');
-      $('pvOvFrame').srcdoc = '';
+      $('pvOvFrame').src = 'about:blank';
+      $('pvOvFrame').removeAttribute('srcdoc');
     };
     return ov;
   }
+
+  window.openEchooPreview = function (target, isUrl = false, title = 'Live Preview') {
+    const ov = ensurePreviewOverlay();
+    const frame = $('pvOvFrame');
+    $('pvOvTitle').textContent = title || target || 'Live Preview';
+    if (isUrl || /^https?:\/\//i.test(String(target || ''))) {
+      frame.removeAttribute('srcdoc');
+      frame.src = String(target);
+      ov.classList.add('open');
+      return;
+    }
+    const info = N.readFile(String(target || ''));
+    if (info && info.ok) {
+      const content = info.content || '';
+      const isHtml = /\.html?$/i.test(info.name || '') || /^\s*<!doctype|^\s*<html/i.test(content);
+      frame.removeAttribute('src');
+      frame.srcdoc = isHtml
+        ? content
+        : `<!doctype html><html><body style="font-family:monospace;white-space:pre-wrap;padding:16px;background:#141418;color:#e5e7eb">${esc(content)}</body></html>`;
+      ov.classList.add('open');
+    } else {
+      toast((info && info.message) || 'Preview file not found');
+    }
+  };
 
   const _origRenderPrev = renderPrev;
   renderPrev = function () {
@@ -4346,6 +5195,7 @@ openProject = function(id) {
       const isHtml = /\.html?$/i.test(f.name);
       const ov = ensurePreviewOverlay();
       $('pvOvTitle').textContent = p.name + ' · ' + f.name;
+      $('pvOvFrame').removeAttribute('src');
       $('pvOvFrame').srcdoc = isHtml
         ? inlineAssets(f.content || '', p)
         : `<!doctype html><html><body style="font-family:monospace;white-space:pre-wrap;padding:16px">${esc(f.content || '')}</body></html>`;
@@ -4353,59 +5203,97 @@ openProject = function(id) {
     };
   };
 
-  // Wire Project AI agentRun & echooReview to Antigravity
+  // Wire Project AI agentRun & echooReview to live Antigravity Tools + Timeline
   const _origAgentRun = agentRun;
   agentRun = async function (p, goal, o = {}) {
-    if (o.steps || !N.getAuthState().isLoggedIn) {
+    const activeM = getActiveModelList().find(x => x.id === curModel);
+    const isByom = !!(activeM && activeM.isCustomApi);
+    if (o.steps || (!N.getAuthState().isLoggedIn && !isByom)) {
       return _origAgentRun(p, goal, o);
     }
-    const m = { r: 'run', status: 'Asking Antigravity…', log: [], open: false, done: false, result: '', mono: false };
+    const m = { r: 'run', status: 'Running agent tools…', log: [], open: true, done: false, result: '', mono: false };
     ptype(p, m);
     drawChat();
-    try {
-      const filesSummary = (p.files || []).slice(0, 12).map(f =>
-        `=== ${f.name} ===\n${(f.content || '').slice(0, 2500)}`
-      ).join('\n\n');
-      m.log.push('$ model: ' + curModel, '$ sending project context (' + (p.files || []).length + ' files)…');
-      const replyText = await N.askOnce(
-        `Project: ${p.name}\nFiles:\n${filesSummary || '(empty)'}\n\nRequest: ${goal}\n\nIf the user wants files created or updated, output fenced code blocks with the filename right before each block like:\nFILE: path/to/file.ext\n\`\`\`lang\n...\n\`\`\`\nOtherwise provide a clear concise answer.`,
-        {
-          sessionId: 'proj_' + p.id,
-          modelId: curModel,
-          deepThink: deep,
-          systemPrompt: 'You are Echoo coding agent working inside a user project.'
+
+    let out = '';
+    const sec = getAgentSecurity();
+    const filesSummary = (p.files || []).slice(0, 12).map(f =>
+      `=== ${f.name} ===\n${(f.content || '').slice(0, 2200)}`
+    ).join('\n\n');
+    m.log.push('$ model: ' + (curModel || 'default') + ' (' + (p.repoUrl ? 'GitHub workspace' : 'Local project workspace') + ')');
+
+    N.streamChat({
+      sessionId: 'proj_' + p.id,
+      modelId: isByom ? activeM.customConfig.model : curModel,
+      deepThink: deep,
+      enableTools: !isByom,
+      projectId: p.id,
+      projectName: p.name,
+      isGitHub: !!p.repoUrl,
+      projectFiles: p.files || [],
+      approvalMode: sec.approvalMode || 'auto',
+      envContext: buildEnvSnapshotJson(),
+      customApi: isByom ? activeM.customConfig : null,
+      systemPrompt: 'You are Echoo coding agent working inside project "' + p.name + '". Use write_file/edit_file/read_file/run_shell directly rather than only printing snippets.',
+      messages: [{ role: 'user', text: `Project: ${p.name}\nFiles:\n${filesSummary || '(empty)'}\n\nGoal: ${goal}` }],
+      onThought(chunk) {
+        if (chunk.trim()) m.status = 'Thinking… ' + chunk.trim().slice(0, 40);
+      },
+      onTool(d) {
+        if (d.fileOp) applyProjectFileOp(d.fileOp);
+        if (d.status === 'running') {
+          m.status = `${d.verb || d.name} ${d.target || ''}…`;
+          drawChat();
+        } else {
+          const mark = d.status === 'error' ? '✖' : '✓';
+          const dur = d.durationMs ? ` (${d.durationMs}ms)` : '';
+          m.log.push(`${mark} ${d.verb || d.name}: ${d.target || ''}${dur}`);
+          m.status = `${d.verb || d.name} done`;
+          save.projects();
+          drawChat();
         }
-      );
-      const fileRegex = /FILE:\s*([^\n]+)\n```[^\n]*\n([\s\S]*?)```/g;
-      let match;
-      let written = 0;
-      while ((match = fileRegex.exec(replyText)) !== null) {
-        const fname = match[1].trim().replace(/^["'`]+|["'`]+$/g, '');
-        const fcontent = match[2];
-        if (fname) {
-          const existing = p.files.find(x => x.name === fname);
-          if (existing) existing.content = fcontent;
-          else p.files.push({ name: fname, content: fcontent });
-          markDirty(p, fname);
-          m.log.push('  wrote ' + fname);
-          written++;
+      },
+      onUi(action) {
+        if (action && action.type === 'open_preview') {
+          window.openEchooPreview(action.target, !!action.isUrl, action.title || 'Live Preview');
         }
+      },
+      onText(chunk) {
+        out += chunk;
+      },
+      onDone() {
+        const fileRegex = /FILE:\s*([^\n]+)\n```[^\n]*\n([\s\S]*?)```/g;
+        let match;
+        let written = 0;
+        while ((match = fileRegex.exec(out)) !== null) {
+          const fname = match[1].trim().replace(/^["'`]+|["'`]+$/g, '');
+          const fcontent = match[2];
+          if (fname) {
+            const existing = p.files.find(x => x.name === fname);
+            if (existing) existing.content = fcontent;
+            else p.files.push({ name: fname, content: fcontent });
+            markDirty(p, fname);
+            m.log.push('  wrote ' + fname);
+            written++;
+          }
+        }
+        m.done = true;
+        m.status = written ? `Updated ${written} file(s)` : 'Done';
+        m.result = out.replace(fileRegex, '').trim() || 'Completed workspace task.';
+        save.projects();
+        drawChat();
+        renderFiles();
+        renderPrev();
+      },
+      onError(err) {
+        m.done = true;
+        m.status = 'Error';
+        m.log.push('✖ ' + (err || 'Failed'));
+        m.result = 'Error: ' + (err || 'Failed to contact Antigravity');
+        save.projects();
+        drawChat();
       }
-      m.done = true;
-      m.status = written ? `Updated ${written} file(s)` : 'Done';
-      m.result = written ? `Updated ${written} file(s). Open Files or Preview to inspect.` + '\n\n' + replyText.replace(fileRegex, '').trim() : replyText;
-      save.projects();
-      drawChat();
-      renderFiles();
-      renderPrev();
-    } catch (e) {
-      m.done = true;
-      m.status = 'Error';
-      m.log.push('✖ ' + (e.message || 'Request failed'));
-      m.result = 'Error: ' + (e.message || 'Failed to contact Antigravity');
-      save.projects();
-      drawChat();
-    }
+    });
   };
 
   window.echooReview = async function ({ project, files, findings }) {
@@ -4516,31 +5404,61 @@ openProject = function(id) {
     });
   };
 
-  /* ---------- 11. Real Android Permissions Page ---------- */
+  /* ---------- 11. Real Permissions, CLI Tools Probe & Full Agent Hub (#pgAgent) ---------- */
+  renderTools = function () {
+    const body = $('toolsBody');
+    if (!body) return;
+    const probed = N.isAndroid() ? N.probeTools() : [];
+    const list = probed.length ? probed : [
+      { name: 'sh', available: true, path: '/system/bin/sh', desc: 'POSIX shell interpreter' },
+      { name: 'toybox', available: true, path: '/system/bin/toybox', desc: 'Android core CLI suite' }
+    ];
+    body.innerHTML = `<div class="sec">Installed Android CLI Tools (Live Probe)</div>
+      ${list.map((t, i) => `<div class="card" style="padding:12px 14px;margin-bottom:8px">
+        <div style="display:flex;align-items:center;gap:8px">
+          <b style="font-size:15px">${esc(t.name)}</b>
+          <span class="badge ${t.available ? 'b-completed' : 'b-paused'}" style="margin-left:auto">${t.available ? 'Available' : 'Not found'}</span>
+        </div>
+        <div class="muted" style="font-size:13px;margin-top:4px">${esc(t.desc || '')}</div>
+        ${t.path ? `<div style="font-family:ui-monospace,Menlo,monospace;font-size:11.5px;color:var(--muted);margin-top:5px">${esc(t.path)}</div>` : ''}
+        ${t.available ? `<div style="margin-top:8px"><button type="button" class="pill" data-trun="${i}">Test in Terminal</button></div>` : ''}
+      </div>`).join('')}
+      <p class="hint">Built-in Antigravity workspace tools (list_files, read_file, write_file, edit_file, search_files, fetch_url, present_file, open_preview) are always active natively in Kotlin.</p>`;
+    body.querySelectorAll('[data-trun]').forEach(b => b.onclick = () => {
+      const t = list[+b.dataset.trun];
+      openTerminal();
+      setTimeout(() => runShell(`command -v ${t.name} && ${t.name} --help 2>&1 | head -n 5`, typeof activeSess === 'number' ? activeSess : 0), 200);
+    });
+  };
+
   renderPerms = function () {
     const st = N.getPermissions();
     const files = P.files;
     const reqs = tasks.flatMap(t => (t.perms || []).filter(p => !p.granted).map(p => ({ t, p })));
     $('permsBody').innerHTML = `
-      <div class="sec">Android Runtime Permissions</div>
+      <div class="sec">Core Antigravity &amp; Storage Permissions</div>
       <div class="card">
+        <button class="row" id="pStor">${svg('<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 10h18"/>')}<div style="flex:1">All-Files Storage (/sdcard/Echoo)<div class="muted" style="font-size:12.5px">${st.storage ? 'Granted · Saving work in ' + esc(st.publicEchooPath || '/sdcard/Echoo') : 'Missing — tap to allow Echoo folder in phone storage'}</div></div><span class="sw ${st.storage ? 'on' : ''}"></span></button>
+        <button class="row" id="pApk">${svg('<path d="M12 3v12m0 0-4-4m4 4 4-4M5 19h14"/>')}<div style="flex:1">Install Unknown Apps (APKs)<div class="muted" style="font-size:12.5px">${st.installApk ? 'Allowed · Tap APK outputs to install' : 'Tap to allow APK installation from Echoo'}</div></div><span class="sw ${st.installApk ? 'on' : ''}"></span></button>
         <button class="row" id="pMic">${svg('<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>')}<div style="flex:1">Microphone<div class="muted" style="font-size:12.5px">${st.mic ? 'Granted · Ready for Voice & Live' : 'Required for speech input — tap to allow'}</div></div><span class="sw ${st.mic ? 'on' : ''}"></span></button>
         <button class="row" id="pCam">${svg('<rect x="3" y="6" width="18" height="13" rx="3"/><circle cx="12" cy="12.5" r="3"/>')}<div style="flex:1">Camera<div class="muted" style="font-size:12.5px">${st.camera ? 'Granted · Ready for photo attach' : 'Required for taking photos — tap to allow'}</div></div><span class="sw ${st.camera ? 'on' : ''}"></span></button>
-        <button class="row" id="pNotif">${svg('<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/>')}<div style="flex:1">Notifications<div class="muted" style="font-size:12.5px">${st.notifications ? 'Granted' : 'Tap to allow reply alerts'}</div></div><span class="sw ${st.notifications ? 'on' : ''}"></span></button>
-        <button class="row" id="pAcc">${svg('<circle cx="12" cy="5" r="2"/><path d="M5 9h14M12 9v12M8 21l4-6 4 6"/>')}<div style="flex:1">Accessibility Settings<div class="muted" style="font-size:12.5px">Open Android Accessibility settings</div></div><small>Open</small></button>
-        <button class="row" id="pSysSet">${svg('<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M3 12h3M18 12h3"/>')}<div style="flex:1">Android App Info<div class="muted" style="font-size:12.5px">Manage permissions in system settings</div></div><small>Open</small></button>
+        <button class="row" id="pNotif">${svg('<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/>')}<div style="flex:1">Notifications<div class="muted" style="font-size:12.5px">${st.notifications ? 'Granted' : 'Tap to allow reply & task alerts'}</div></div><span class="sw ${st.notifications ? 'on' : ''}"></span></button>
+        <button class="row" id="pAcc">${svg('<circle cx="12" cy="5" r="2"/><path d="M5 9h14M12 9v12M8 21l4-6 4 6"/>')}<div style="flex:1">Accessibility Settings<div class="muted" style="font-size:12.5px">Open Android Accessibility settings</div></div><small>${st.accessibility ? 'On' : 'Open'}</small></button>
+        <button class="row" id="pSysSet">${svg('<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M3 12h3M18 12h3"/>')}<div style="flex:1">Android App Info<div class="muted" style="font-size:12.5px">Manage all system permissions</div></div><small>Open</small></button>
       </div>
-      <div class="sec">Workspace &amp; Storage</div>
+      <div class="sec">Active Workspace Path</div>
       <div class="card" style="padding:12px 14px">
-        <div style="font-size:13.5px;font-weight:600">Standalone App Sandbox</div>
-        <div class="muted" style="font-size:12px;margin-top:3px;word-break:break-all">${esc(st.workspacePath || 'Private app workspace')}</div>
-        <div class="muted" style="font-size:12px;margin-top:4px">Exports &amp; logs saved to: Downloads/Echoo/</div>
+        <div style="font-size:13.5px;font-weight:700">${st.usingPublicFolder ? '✓ Public Storage (/sdcard/Echoo)' : 'App Private Sandbox (Fallback)'}</div>
+        <div class="muted" style="font-size:12px;margin-top:3px;word-break:break-all">${esc(st.workspacePath || '/sdcard/Echoo')}</div>
+        <div class="muted" style="font-size:12px;margin-top:4px">GitHub projects use /sdcard/Echoo/github/ · Default chats use /sdcard/Echoo</div>
       </div>
-      <div class="sec">File manager</div>
+      <div class="sec">File manager scope</div>
       <div class="card">${Object.keys(files).map(f => `<button class="row" data-folder="${f}">${svg('folder')}<div style="flex:1">${f}<div class="muted" style="font-size:12.5px">${files[f] ? 'Allowed inside workspace' : 'Blocked'}</div></div><span class="sw ${files[f] ? 'on' : ''}"></span></button>`).join('')}</div>
       <div class="sec">Pending requests</div>
       ${reqs.length ? reqs.map(({ t, p }) => `<div class="note"><b>${esc(p.text)}</b><div class="muted" style="margin-top:2px">${esc(t.title)}</div><div style="margin-top:6px">${esc(p.solution)}</div><button class="pill" style="margin-top:8px" data-grant="${t.id}|${p.id}">Grant</button></div>`).join('') : '<div class="hint">No pending requests.</div>'}`;
 
+    $('pStor').onclick = () => N.requestPermission('storage');
+    $('pApk').onclick = () => N.requestPermission('install_apk');
     $('pMic').onclick = () => st.mic ? N.openAppSettings() : N.requestPermission('mic');
     $('pCam').onclick = () => st.camera ? N.openAppSettings() : N.requestPermission('camera');
     $('pNotif').onclick = () => st.notifications ? N.openAppSettings() : N.requestPermission('notifications');
@@ -4555,6 +5473,309 @@ openProject = function(id) {
       const [a, c] = b.dataset.grant.split('|');
       grantPerm(a, c);
     });
+  };
+
+  /* ---------- 11B. AntiGem Extra Features inside Echoo Agent Folder (#pgAgent) ---------- */
+  let explorerCurDir = '';
+  window.renderWorkspaceExplorer = function (dirPath) {
+    const b = $('subB');
+    if (!b) return;
+    b.dataset.kind = 'workspace';
+    const data = N.listDir(dirPath !== undefined ? dirPath : explorerCurDir);
+    explorerCurDir = data.path || '';
+    $('subT').textContent = 'Workspace Explorer';
+    const parentDir = explorerCurDir.includes('/') ? explorerCurDir.replace(/\/[^/]+$/, '') : '';
+    const entries = Array.isArray(data.entries) ? data.entries : [];
+
+    b.innerHTML = `
+      <div class="card" style="padding:12px 14px;margin-bottom:10px">
+        <div style="display:flex;align-items:center;gap:8px">
+          <b style="font-size:13.5px">${data.usingPublicFolder ? '📁 /sdcard/Echoo' : '📁 App Workspace'}</b>
+          ${!data.usingPublicFolder ? `<button type="button" class="pill" id="wxGrantStor" style="margin-left:auto">Enable /sdcard/Echoo</button>` : ''}
+        </div>
+        <div class="muted" style="font-size:11.5px;margin-top:4px;word-break:break-all">${esc(explorerCurDir)}</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
+          ${parentDir ? `<button type="button" class="pill" id="wxUp">↑ Up</button>` : ''}
+          <button type="button" class="pill" id="wxHome">Echoo Home</button>
+          <button type="button" class="pill" id="wxDl">/sdcard/Download</button>
+          <button type="button" class="pill" id="wxNewFile">+ New file</button>
+          <button type="button" class="pill" id="wxRefresh">Refresh</button>
+        </div>
+      </div>
+      <div class="card" style="padding:0">
+        ${entries.length ? entries.map((e, i) => `
+          <div class="row" style="gap:10px;cursor:pointer" data-wx-i="${i}">
+            <span style="font-size:17px">${e.isDir ? '📁' : (/\.apk$/i.test(e.name) ? '📦' : (/\.html?$/i.test(e.name) ? '🌐' : '📄'))}</span>
+            <div style="flex:1;min-width:0">
+              <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(e.name)}</div>
+              <div class="muted" style="font-size:11.5px">${e.isDir ? 'Folder' : formatSizeBytes(e.size)}</div>
+            </div>
+            ${!e.isDir ? `<button type="button" class="pill" data-wx-del="${i}" style="color:#e5484d">Delete</button>` : ''}
+          </div>`).join('') : '<div class="empty">Empty folder</div>'}
+      </div>`;
+
+    if ($('wxGrantStor')) $('wxGrantStor').onclick = () => N.requestPermission('storage');
+    if ($('wxUp')) $('wxUp').onclick = () => window.renderWorkspaceExplorer(parentDir);
+    if ($('wxHome')) $('wxHome').onclick = () => window.renderWorkspaceExplorer('');
+    if ($('wxDl')) $('wxDl').onclick = () => window.renderWorkspaceExplorer('/sdcard/Download');
+    if ($('wxRefresh')) $('wxRefresh').onclick = () => window.renderWorkspaceExplorer(explorerCurDir);
+    if ($('wxNewFile')) $('wxNewFile').onclick = () => {
+      const fn = prompt('New file name in ' + explorerCurDir, 'notes.txt');
+      if (!fn || !fn.trim()) return;
+      const target = explorerCurDir.replace(/\/+$/, '') + '/' + fn.trim();
+      const res = N.writeFile(target, '');
+      if (res.ok) {
+        window.renderWorkspaceExplorer(explorerCurDir);
+        window.openDiskEditor(target, '');
+      } else {
+        toast(res.message || 'Create failed');
+      }
+    };
+    b.querySelectorAll('[data-wx-i]').forEach(el => {
+      el.onclick = e => {
+        if (e.target.closest('[data-wx-del]')) return;
+        const item = entries[+el.dataset.wxI];
+        if (!item) return;
+        if (item.isDir) window.renderWorkspaceExplorer(item.path);
+        else window.openEchooFileSheet(item.path);
+      };
+    });
+    b.querySelectorAll('[data-wx-del]').forEach(btn => {
+      btn.onclick = e => {
+        e.stopPropagation();
+        const item = entries[+btn.dataset.wxDel];
+        if (!item) return;
+        const res = N.deleteFile(item.path);
+        toast(res.message || (res.ok ? 'Deleted' : 'Delete failed'));
+        window.renderWorkspaceExplorer(explorerCurDir);
+      };
+    });
+  };
+
+  window.openCheckpointsManager = function () {
+    const b = $('subB');
+    if (!b) return;
+    b.dataset.kind = 'checkpoints';
+    $('subT').textContent = 'File Checkpoints';
+    const list = N.isAndroid() ? N.getCheckpoints() : [];
+    b.innerHTML = `<div class="sec">Automatic Rollback Snapshots</div>
+      ${list.length ? `<div class="card" style="padding:0">${list.map((c, i) => `
+        <div class="row" style="gap:10px">
+          <div style="flex:1;min-width:0">
+            <b style="display:block;font-size:13.5px">${esc(c.name || 'File')}</b>
+            <div class="muted" style="font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.absPath || c.relPath || '')}</div>
+            <div class="muted" style="font-size:11px">${new Date(c.ts || Date.now()).toLocaleString()} · ${formatSizeBytes(c.size)}</div>
+          </div>
+          <button type="button" class="pill" data-cp-rest="${esc(c.id)}">Restore</button>
+        </div>`).join('')}</div>`
+      : '<div class="card" style="padding:16px"><div class="muted">No file checkpoints saved yet. Echoo automatically saves a backup before AI edits or overwrites any file.</div></div>'}`;
+    b.querySelectorAll('[data-cp-rest]').forEach(btn => {
+      btn.onclick = () => {
+        const res = N.restoreCheckpoint(btn.dataset.cpRest);
+        toast(res.message || (res.ok ? 'Restored checkpoint' : 'Restore failed'));
+      };
+    });
+    openPage($('pgSub'));
+  };
+
+  window.openAgentSecurityPage = function () {
+    const b = $('subB');
+    if (!b) return;
+    b.dataset.kind = 'security';
+    $('subT').textContent = 'Agent Security & Rules';
+    const sec = getAgentSecurity();
+    const saveSec = () => LS.set('agentSecurity', sec);
+    b.innerHTML = `
+      <div class="sec">Tool Approval Policy</div>
+      <div class="card" id="secModes">
+        <button type="button" class="row ${sec.approvalMode === 'auto' ? 'sel' : ''}" data-am="auto"><div style="flex:1"><b>Autonomous Workspace Mode</b><div class="muted" style="font-size:12px">Execute read, write, edit, shell, preview automatically</div></div>${svg('ok', 'class="ck"')}</button>
+        <button type="button" class="row ${sec.approvalMode === 'read_only' ? 'sel' : ''}" data-am="read_only"><div style="flex:1"><b>Read-Only Safe Mode</b><div class="muted" style="font-size:12px">Block file edits, writes, and shell execution</div></div>${svg('ok', 'class="ck"')}</button>
+      </div>
+      <div class="sec">Custom System Rules &amp; Memory</div>
+      <div class="card" style="padding:12px">
+        <textarea class="fld" id="secRules" rows="5" placeholder="E.g. Always reply in Hindi/Hinglish, build clean HTML5 single-file apps in /sdcard/Echoo, test changes via shell...">${esc(sec.customRules || '')}</textarea>
+        <button type="button" class="bigbtn" id="secSaveBtn" style="margin-top:10px">Save Agent Policy</button>
+      </div>`;
+    b.querySelectorAll('[data-am]').forEach(btn => {
+      btn.onclick = () => {
+        b.querySelectorAll('[data-am]').forEach(x => x.classList.remove('sel'));
+        btn.classList.add('sel');
+        sec.approvalMode = btn.dataset.am;
+        saveSec();
+        toast('Policy: ' + sec.approvalMode);
+      };
+    });
+    $('secSaveBtn').onclick = () => {
+      sec.customRules = $('secRules').value;
+      saveSec();
+      toast('Saved Agent Security & Rules');
+      closePage();
+    };
+    openPage($('pgSub'));
+  };
+
+  window.openCustomApiManager = function () {
+    const b = $('subB');
+    if (!b) return;
+    b.dataset.kind = 'byom';
+    $('subT').textContent = 'Custom API Models (BYOM)';
+    const list = getCustomApiModels();
+    b.innerHTML = `
+      <div class="sec">Connected API Models</div>
+      ${list.length ? `<div class="card" style="padding:0">${list.map((m, i) => `
+        <div class="row" style="gap:8px">
+          <div style="flex:1;min-width:0">
+            <b>${esc(m.name || m.model)}</b>
+            <div class="muted" style="font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(m.provider || 'OpenAI')} · ${esc(m.model)}</div>
+          </div>
+          <button type="button" class="pill" data-byom-use="${i}">Select</button>
+          <button type="button" class="pill" data-byom-del="${i}" style="color:#e5484d">Remove</button>
+        </div>`).join('')}</div>`
+      : '<div class="hint">Add any OpenAI-compatible API endpoint (OpenRouter, Groq, DeepSeek, Gemini OpenAI URL) so extra models appear in the top Model Selector.</div>'}
+      <div class="sec">Add API Model</div>
+      <div class="card" style="padding:12px">
+        <div class="lbl">Display Name</div><input class="fld" id="byName" placeholder="e.g. DeepSeek R1 / Groq Llama 3.3">
+        <div class="lbl">Base URL (OpenAI v1)</div><input class="fld" id="byUrl" placeholder="https://api.openai.com/v1">
+        <div class="lbl">Model ID</div><input class="fld" id="byModel" placeholder="e.g. gpt-4o-mini / llama-3.3-70b-versatile">
+        <div class="lbl">API Key</div><input class="fld" id="byKey" type="password" placeholder="sk-...">
+        <button type="button" class="bigbtn" id="byAddBtn" style="margin-top:10px">Add Model to Dropdown</button>
+      </div>`;
+    b.querySelectorAll('[data-byom-use]').forEach(btn => {
+      btn.onclick = () => {
+        const m = list[+btn.dataset.byomUse];
+        if (!m) return;
+        curModel = 'byom:' + m.id;
+        LS.set('curModel', curModel);
+        renderModelDropdown();
+        toast('Selected ' + (m.name || m.model));
+        closePage();
+      };
+    });
+    b.querySelectorAll('[data-byom-del]').forEach(btn => {
+      btn.onclick = () => {
+        list.splice(+btn.dataset.byomDel, 1);
+        LS.set('customApiModels', list);
+        renderModelDropdown();
+        window.openCustomApiManager();
+      };
+    });
+    $('byAddBtn').onclick = () => {
+      const name = $('byName').value.trim();
+      const baseUrl = $('byUrl').value.trim();
+      const model = $('byModel').value.trim();
+      const apiKey = $('byKey').value.trim();
+      if (!baseUrl || !model || !apiKey) return toast('Fill Base URL, Model ID, and API Key');
+      list.push({ id: String(Date.now()), name: name || model, provider: baseUrl.replace(/^https?:\/\/([^/]+).*$/, '$1'), baseUrl, model, apiKey });
+      LS.set('customApiModels', list);
+      renderModelDropdown();
+      toast('Added custom model ' + (name || model));
+      window.openCustomApiManager();
+    };
+    openPage($('pgSub'));
+  };
+
+  window.openMcpAndWebPage = function () {
+    const b = $('subB');
+    if (!b) return;
+    b.dataset.kind = 'mcp';
+    $('subT').textContent = 'MCP, Localhost & Web Access';
+    const sec = getAgentSecurity();
+    b.innerHTML = `
+      <div class="sec">Web &amp; Local Server Preview</div>
+      <div class="card" style="padding:12px">
+        <div class="lbl">Test Localhost or Web URL in Echoo Browser</div>
+        <div style="display:flex;gap:8px">
+          <input class="fld" id="prevUrlIn" value="http://127.0.0.1:8080" style="flex:1">
+          <button type="button" class="pill" id="prevUrlGo" style="background:var(--blue);color:#fff;border:0">Open</button>
+        </div>
+      </div>
+      <div class="sec">MCP Server Endpoint (Reference / Agent Context)</div>
+      <div class="card" style="padding:12px">
+        <input class="fld" id="mcpIn" value="${esc(sec.mcpUrl || '')}" placeholder="https://example.com/mcp">
+        <button type="button" class="bigbtn" id="mcpSave" style="margin-top:10px">Save MCP Config</button>
+      </div>`;
+    $('prevUrlGo').onclick = () => {
+      const u = $('prevUrlIn').value.trim();
+      if (u) window.openEchooPreview(u, true, u);
+    };
+    $('mcpSave').onclick = () => {
+      sec.mcpUrl = $('mcpIn').value.trim();
+      LS.set('agentSecurity', sec);
+      toast('Saved MCP configuration');
+    };
+    openPage($('pgSub'));
+  };
+
+  window.openAgentDiagnostics = function () {
+    const b = $('subB');
+    if (!b) return;
+    b.dataset.kind = 'diag';
+    $('subT').textContent = 'Agent Diagnostics';
+    const a = N.getAuthState();
+    const perms = N.getPermissions();
+    const cached = N.getCachedModels();
+    b.innerHTML = `
+      <div class="card" style="padding:14px;line-height:1.65;font-size:13px">
+        <b>Antigravity Client:</b> v2.39.0 (ANTIGRAVITY)<br>
+        <b>Account:</b> ${a.isLoggedIn ? esc(a.email || 'Connected') : 'Not signed in'}<br>
+        <b>Project / Tier:</b> ${esc(a.projectId || '-')} · ${esc(a.tier || '-')}<br>
+        <b>Active Models:</b> ${(cached.models || []).length} live · ${getCustomApiModels().length} custom API<br>
+        <b>Workspace Root:</b> <span style="word-break:break-all">${esc(perms.workspacePath || '')}</span><br>
+        <b>Public /sdcard/Echoo:</b> ${perms.storage ? '✓ Granted & Active' : '⚠ Missing (fallback storage)'}<br>
+        <b>Install APKs Permission:</b> ${perms.installApk ? '✓ Allowed' : '⚠ Needs permission'}
+      </div>
+      <button type="button" class="bigbtn" id="diagSyncBtn">Refresh Models &amp; Quotas Now</button>
+      <button type="button" class="bigbtn ghost" id="diagAuthBtn">Manage Google Sign-In</button>`;
+    $('diagSyncBtn').onclick = () => { N.fetchModels(true); toast('Refreshing Antigravity…'); };
+    $('diagAuthBtn').onclick = () => openAntigravityAuthSheet();
+    openPage($('pgSub'));
+  };
+
+  renderAgent = function () {
+    const r = tasks.find(t => t.status === 'running'), w = tasks.find(t => t.status === 'waiting');
+    const sub = r ? `Running "${r.title}"` : (w ? `Waiting on "${w.title}"` : 'Idle · Ready');
+    const st = N.getPermissions();
+    const cps = N.isAndroid() ? (N.getCheckpoints() || []).length : 0;
+    const byomCount = getCustomApiModels().length;
+    const tile = (g, ic, name, desc, sub2) => `<button class="tile" data-go="${g}"><svg viewBox="0 0 24 24">${ic}</svg><div><b>${name}</b><small>${desc}</small></div><span class="sub">${sub2 || ''}</span></button>`;
+    $('agentBody').innerHTML = `
+      <div class="sec">Workspace &amp; AntiGem Environment</div>
+      ${tile('workspace', '<path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>', 'Workspace Explorer (/sdcard/Echoo)', st.usingPublicFolder ? 'Browse, edit, install & share files' : 'Tap to grant Storage for /sdcard/Echoo', st.usingPublicFolder ? 'Public' : 'Setup')}
+      ${tile('terminal', '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3M13 15h4"/>', 'Terminal', 'Android shell inside Echoo workspace', '')}
+      ${tile('checkpoints', '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>', 'File Checkpoints', 'Auto backups & rollback before AI edits', cps || '')}
+      ${tile('tools', '<path d="M14.5 6.5a4 4 0 0 0 5 5L11 20l-3-3 8.5-8.5a4 4 0 0 0-1-5z"/>', 'CLI Tools & Capabilities', 'Real device tool probe & built-in tools', '')}
+      <div class="sec">Antigravity Controls &amp; Extensions</div>
+      ${tile('perms', '<path d="M12 3 5 6v6c0 4 3 7 7 9 4-2 7-5 7-9V6z"/>', 'Permissions Checklist', 'All-Files Storage, APK Install, Mic, Notif', (st.storage && st.installApk) ? 'Ready' : 'Action')}
+      ${tile('security', '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>', 'Agent Security & Rules', 'Approval policy & custom system prompt', getAgentSecurity().approvalMode === 'read_only' ? 'Safe' : 'Auto')}
+      ${tile('byom', '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4"/>', 'Custom API Models (BYOM)', 'Add OpenAI / Groq / OpenRouter keys', byomCount || '')}
+      ${tile('mcp', '<circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13 13 0 0 1 0 18"/>', 'MCP & Localhost Preview', 'Test local server URLs & MCP links', '')}
+      ${tile('diag', '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>', 'Diagnostics & Account', 'Antigravity 2.39.0 health & quotas', '')}
+      <div class="sec">Agent Tasks &amp; Live Voice</div>
+      ${tile('tasks', '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8 12 3 3 5-6"/>', 'Tasks', 'Plan, run and verify work', tasks.length || '')}
+      ${tile('autos', '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>', 'Automations', 'Repeat tasks on a schedule', autos.length || '')}
+      ${tile('planning', '<path d="M4 6h10M4 12h16M4 18h7"/>', 'Planning', 'Plan a project, then make it a task', '')}
+      ${tile('live', '<circle cx="12" cy="12" r="3"/><path d="M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/>', 'Live agent', sub, r ? '● live' : '')}`;
+    $('agentBody').querySelectorAll('[data-go]').forEach(b => b.onclick = () => goAgent(b.dataset.go));
+    $('agentSub').textContent = r ? 'Running' : (!st.storage ? 'Setup' : 'Ready');
+  };
+
+  goAgent = function (g) {
+    const map = {
+      workspace: () => { window.renderWorkspaceExplorer(''); openPage($('pgSub')); },
+      checkpoints: window.openCheckpointsManager,
+      security: window.openAgentSecurityPage,
+      byom: window.openCustomApiManager,
+      mcp: window.openMcpAndWebPage,
+      diag: window.openAgentDiagnostics,
+      tasks: () => openTasks(),
+      autos: () => openAutos(),
+      tools: openTools,
+      terminal: openTerminal,
+      perms: openPerms,
+      planning: () => openPlanning(),
+      live: openLive
+    };
+    map[g] && map[g]();
   };
 
   /* ---------- 12. Fish.audio Free Voice Picker & Full Voice Settings ---------- */
@@ -4935,11 +6156,15 @@ openProject = function(id) {
       $('subT').textContent = ROW.storage[0];
       const info = N.getStorageInfo();
       const summary = info
-        ? `<b>Echoo app data:</b> ${Number(info.appUsedMb || 0).toFixed(2)} MB<br><b>Device free space:</b> ${info.deviceAvailMb} MB of ${info.deviceTotalMb} MB<br><b>Local chats:</b> ${chats.length} · <b>Projects:</b> ${projects.length}`
+        ? `<b>Active folder:</b> ${esc(info.workspacePath || '/sdcard/Echoo')} ${info.usingPublicFolder ? '(Public Storage ✓)' : '(Fallback)'}<br><b>Echoo folder size:</b> ${Number(info.echooFolderMb || 0).toFixed(2)} MB · <b>App data:</b> ${Number(info.appUsedMb || 0).toFixed(2)} MB<br><b>Device free space:</b> ${info.deviceAvailMb} MB of ${info.deviceTotalMb} MB<br><b>Local chats:</b> ${chats.length} · <b>Projects:</b> ${projects.length}`
         : `<b>Local chats:</b> ${chats.length} · <b>Projects:</b> ${projects.length}`;
       b.innerHTML = `<div class="card" style="padding:16px"><div id="stTxt" style="line-height:1.6">${summary}</div></div>
+        ${info && !info.usingPublicFolder ? `<button class="bigbtn" id="stPubBtn">Enable /sdcard/Echoo Public Folder</button>` : ''}
+        <button class="bigbtn ghost" id="stBrowseBtn">Open Workspace Explorer</button>
         <button class="bigbtn soft" id="stClr">Delete all chats</button>
-        <p class="hint">Chats and projects stay inside private app storage. Clearing chats keeps your Antigravity account signed in.</p>`;
+        <p class="hint">Default local chats &amp; agent files use /sdcard/Echoo once Storage Access is granted. GitHub projects use /sdcard/Echoo/github/.</p>`;
+      if ($('stPubBtn')) $('stPubBtn').onclick = () => N.requestPermission('storage');
+      if ($('stBrowseBtn')) $('stBrowseBtn').onclick = () => window.renderWorkspaceExplorer('');
       $('stClr').onclick = () => openSheet(
         `<h4>Delete all chats?</h4><p>Chats will be removed from this device. Tasks and automations stay.</p><div class="sbtns"><button id="cNo">Cancel</button><button class="dang" id="cYes">Delete</button></div>`,
         s => {
@@ -5027,9 +6252,12 @@ openProject = function(id) {
   /* ---------- 14. Init Pass ---------- */
   paintProfile();
   renderModelDropdown();
+  renderQuotaBox();
+  if (typeof renderAgent === 'function') renderAgent();
+  if (typeof window.syncChatPermBanner === 'function') window.syncChatPermBanner();
   applyLook();
   if (initAuth.isLoggedIn) {
-    N.fetchModels(false);
+    N.fetchModels(true);
   }
 })();
 

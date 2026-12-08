@@ -9,43 +9,60 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
- * Sandboxed local Android shell runner inside Echoo's own app storage (`filesDir/workspace`).
- * Zero Termux conflict or root requirement.
+ * Sandboxed local Android shell runner operating in `/sdcard/Echoo` when All-Files Storage
+ * is granted (or `filesDir/workspace/Echoo` until then). Zero Termux conflict or root required.
  */
 class LocalShellRunner(context: Context) {
 
     private val appContext = context.applicationContext
-    private val workspaceRoot = File(appContext.filesDir, "workspace").apply { mkdirs() }
     private val sessionCwds = ConcurrentHashMap<String, File>()
 
+    fun currentWorkspaceRoot(): File = AndroidSystemHelper.getDefaultWorkspaceDir(appContext)
+
+    fun setSessionWorkingDir(sessionId: String, dir: File) {
+        if (dir.exists() && dir.isDirectory) {
+            sessionCwds[sessionId] = dir
+        }
+    }
+
     fun getWorkingDir(sessionId: String): File {
-        val dir = sessionCwds[sessionId]
-        return if (dir != null && dir.exists() && dir.isDirectory) dir else workspaceRoot
+        val defaultRoot = currentWorkspaceRoot()
+        val privateFallback = File(appContext.filesDir, "workspace/Echoo").canonicalPath
+        val existing = sessionCwds[sessionId]
+        if (existing != null && existing.exists() && existing.isDirectory) {
+            // Auto-promote to /sdcard/Echoo once storage permission becomes active if session sat at fallback root
+            if (existing.canonicalPath == privateFallback && defaultRoot.canonicalPath != privateFallback) {
+                sessionCwds[sessionId] = defaultRoot
+                return defaultRoot
+            }
+            return existing
+        }
+        return defaultRoot
     }
 
     suspend fun exec(sessionId: String, rawCommand: String, timeoutSec: Long = 30L): JSONObject = withContext(Dispatchers.IO) {
         val cmd = rawCommand.trim()
+        val wsRoot = currentWorkspaceRoot()
         val currentDir = getWorkingDir(sessionId)
 
         if (cmd.isEmpty()) {
-            return@withContext resultJson(0, "", "", currentDir)
+            return@withContext resultJson(0, "", "", currentDir, wsRoot)
         }
 
-        // Handle pure `cd` or `pwd` cleanly with persistent session directory
         if (cmd == "cd" || cmd.startsWith("cd ")) {
             val targetArg = cmd.removePrefix("cd").trim()
             val targetDir = when {
-                targetArg.isEmpty() || targetArg == "~" -> workspaceRoot
-                targetArg.startsWith("~/") -> File(workspaceRoot, targetArg.removePrefix("~/"))
+                targetArg.isEmpty() || targetArg == "~" -> wsRoot
+                targetArg.startsWith("~/") -> File(wsRoot, targetArg.removePrefix("~/"))
                 targetArg.startsWith("/") -> File(targetArg)
                 else -> File(currentDir, targetArg)
             }.canonicalFile
 
             return@withContext if (targetDir.exists() && targetDir.isDirectory && targetDir.canRead()) {
                 sessionCwds[sessionId] = targetDir
-                resultJson(0, "", "", targetDir)
+                resultJson(0, "", "", targetDir, wsRoot)
             } else {
-                resultJson(1, "", "cd: $targetArg: No such readable directory", currentDir)
+                resultJson(1, "", "cd: $targetArg: No such readable directory", currentDir, wsRoot)
             }
         }
 
@@ -53,9 +70,14 @@ class LocalShellRunner(context: Context) {
         try {
             val pb = ProcessBuilder(shellBin, "-c", cmd).directory(currentDir)
             val env = pb.environment()
-            env["HOME"] = workspaceRoot.absolutePath
+            val localBin = File(appContext.filesDir, "bin").apply { mkdirs() }.absolutePath
+            val sysPath = System.getenv("PATH") ?: "/system/bin:/system/xbin:/vendor/bin"
+            env["HOME"] = wsRoot.absolutePath
+            env["ECHOO_WORKSPACE"] = wsRoot.absolutePath
+            env["ECHOO_PUBLIC_DIR"] = AndroidSystemHelper.getPublicEchooDir().absolutePath
             env["PWD"] = currentDir.absolutePath
             env["TMPDIR"] = appContext.cacheDir.absolutePath
+            env["PATH"] = "$localBin:$sysPath"
             env["TERM"] = "xterm-256color"
 
             val process = pb.start()
@@ -86,19 +108,19 @@ class LocalShellRunner(context: Context) {
                 process.destroyForcibly()
                 outThread.join(500)
                 errThread.join(500)
-                return@withContext resultJson(124, stdoutFuture.toString(), "Command timed out after ${timeoutSec}s", currentDir)
+                return@withContext resultJson(124, stdoutFuture.toString(), "Command timed out after ${timeoutSec}s", currentDir, wsRoot)
             }
             outThread.join(1000)
             errThread.join(1000)
-            resultJson(process.exitValue(), stdoutFuture.toString(), stderrFuture.toString(), currentDir)
+            resultJson(process.exitValue(), stdoutFuture.toString(), stderrFuture.toString(), currentDir, wsRoot)
         } catch (e: Exception) {
-            resultJson(1, "", e.message ?: "Failed to execute shell command", currentDir)
+            resultJson(1, "", e.message ?: "Failed to execute shell command", currentDir, wsRoot)
         }
     }
 
-    private fun resultJson(exitCode: Int, stdout: String, stderr: String, cwd: File): JSONObject {
-        val relCwd = if (cwd.absolutePath == workspaceRoot.absolutePath) "~"
-        else if (cwd.absolutePath.startsWith(workspaceRoot.absolutePath + "/")) "~/" + cwd.absolutePath.removePrefix(workspaceRoot.absolutePath + "/")
+    private fun resultJson(exitCode: Int, stdout: String, stderr: String, cwd: File, wsRoot: File): JSONObject {
+        val relCwd = if (cwd.absolutePath == wsRoot.absolutePath) "~"
+        else if (cwd.absolutePath.startsWith(wsRoot.absolutePath + "/")) "~/" + cwd.absolutePath.removePrefix(wsRoot.absolutePath + "/")
         else cwd.absolutePath
 
         return JSONObject()
@@ -107,5 +129,7 @@ class LocalShellRunner(context: Context) {
             .put("stderr", stderr.trimEnd('\n'))
             .put("cwd", relCwd)
             .put("abs_cwd", cwd.absolutePath)
+            .put("workspace_root", wsRoot.absolutePath)
+            .put("using_public_storage", AndroidSystemHelper.hasAllFilesAccess(appContext))
     }
 }

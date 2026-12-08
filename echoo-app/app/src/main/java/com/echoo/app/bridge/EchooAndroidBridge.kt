@@ -41,11 +41,19 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import okhttp3.Call
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.File
+import java.io.InputStreamReader
 import java.net.URLDecoder
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 class EchooAndroidBridge(
     private val context: Context,
@@ -123,7 +131,7 @@ class EchooAndroidBridge(
     @JavascriptInterface
     fun getCachedModelsJson(): String {
         val cached = authStore.cachedModelsJson
-        if (cached.isNotBlank() && !cached.contains("\"schemaVersion\":2")) {
+        if (cached.isNotBlank() && !cached.contains("\"schemaVersion\":3")) {
             authStore.cachedModelsJson = ""
             return ""
         }
@@ -403,6 +411,51 @@ class EchooAndroidBridge(
 
     // ---------------- Antigravity Chat Streaming & Agent Loop ----------------
 
+    private val byomClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(25, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private fun buildEnvironmentContextPrompt(
+        projectId: String?,
+        projectName: String?,
+        isGitHub: Boolean,
+        approvalMode: String,
+        envContextJson: String?
+    ): String {
+        val perms = JSONObject(AndroidSystemHelper.getPermissionsStatusJson(appContext))
+        val wsRoot = toolExecutor.getWorkspaceRoot(projectId, projectName, isGitHub)
+        val cliArr = JSONArray(AndroidSystemHelper.probeDeviceToolsJson(appContext))
+        val cliNames = buildList {
+            for (i in 0 until cliArr.length()) {
+                val item = cliArr.optJSONObject(i) ?: continue
+                if (item.optBoolean("available")) add(item.optString("name"))
+            }
+        }.joinToString(", ")
+
+        return buildString {
+            append("--- LIVE ECHOO ENVIRONMENT & PERMISSIONS ---\n")
+            append("Active workspace dir: ").append(wsRoot.absolutePath)
+            append(if (perms.optBoolean("usingPublicFolder")) " (Public /sdcard/Echoo active)" else " (Fallback app storage; /sdcard/Echoo needs All-Files Storage permission)").append('\n')
+            append("Permissions Checklist:\n")
+            append("  - Storage (/sdcard/Echoo): ").append(if (perms.optBoolean("storage")) "GRANTED" else "MISSING (call request_permission('storage') if user wants /sdcard files)").append('\n')
+            append("  - Install APKs: ").append(if (perms.optBoolean("installApk")) "GRANTED" else "MISSING (call request_permission('install_apk') before installing APKs)").append('\n')
+            append("  - Microphone: ").append(if (perms.optBoolean("mic")) "GRANTED" else "MISSING").append('\n')
+            append("  - Notifications: ").append(if (perms.optBoolean("notifications")) "GRANTED" else "MISSING").append('\n')
+            append("  - Accessibility: ").append(if (perms.optBoolean("accessibility")) "ENABLED" else "DISABLED").append('\n')
+            append("Agent Security Mode: ").append(approvalMode).append('\n')
+            if (cliNames.isNotBlank()) {
+                append("Available CLI binaries: ").append(cliNames).append('\n')
+            }
+            if (!envContextJson.isNullOrBlank()) {
+                append("App Settings & Project Context: ").append(envContextJson).append('\n')
+            }
+            append("--- END ENVIRONMENT ---")
+        }
+    }
+
     @JavascriptInterface
     fun startChatStream(payloadJson: String) {
         scope.launch {
@@ -417,13 +470,27 @@ class EchooAndroidBridge(
             val modelId = req.optString("modelId")
             val deepThink = req.optBoolean("deepThink", false)
             val enableToolsReq = req.optBoolean("enableTools", true)
-            val systemPrompt = req.optString("systemPrompt").takeIf { it.isNotBlank() }
-
-            req.optJSONArray("projectFiles")?.let { filesArr ->
-                toolExecutor.hydrateProjectFiles(filesArr)
-            }
+            val customSystemPrompt = req.optString("systemPrompt").takeIf { it.isNotBlank() }
+            val projectId = req.optString("projectId").takeIf { it.isNotBlank() }
+            val projectName = req.optString("projectName").takeIf { it.isNotBlank() }
+            val isGitHub = req.optBoolean("isGitHub", false)
+            val approvalMode = req.optString("approvalMode", "auto").ifBlank { "auto" }
+            val contextLimit = req.optInt("contextLimit", 0)
+            val envContext = req.optString("envContext").takeIf { it.isNotBlank() }
+            val customApi = req.optJSONObject("customApi")
 
             val historyArr = req.optJSONArray("messages") ?: JSONArray()
+
+            // Route custom BYOM OpenAI-compatible API models directly when selected
+            if (customApi != null && customApi.optString("baseUrl").isNotBlank() && customApi.optString("apiKey").isNotBlank()) {
+                streamCustomApi(requestId, customApi, customSystemPrompt, historyArr)
+                return@launch
+            }
+
+            req.optJSONArray("projectFiles")?.let { filesArr ->
+                toolExecutor.hydrateProjectFiles(filesArr, projectId, projectName, isGitHub)
+            }
+
             val contents = mutableListOf<ContentPartDto>()
             for (i in 0 until historyArr.length()) {
                 val item = historyArr.optJSONObject(i) ?: continue
@@ -447,6 +514,13 @@ class EchooAndroidBridge(
 
             authStore.selectedModelId = modelId
             cancelledRequests.remove(requestId)
+
+            val envPrompt = buildEnvironmentContextPrompt(projectId, projectName, isGitHub, approvalMode, envContext)
+            val combinedSystemPrompt = if (customSystemPrompt.isNullOrBlank()) {
+                envPrompt
+            } else {
+                "$customSystemPrompt\n\n$envPrompt"
+            }
 
             val loopStartMs = System.currentTimeMillis()
             var useTools = enableToolsReq
@@ -472,7 +546,7 @@ class EchooAndroidBridge(
                     sessionId = sessionId,
                     contents = contents.toList(),
                     deepThinking = deepThink,
-                    customSystemPrompt = systemPrompt,
+                    customSystemPrompt = combinedSystemPrompt,
                     toolDeclarations = if (useTools) toolExecutor.functionDeclarations() else null,
                     onCallCreated = { call ->
                         activeCalls[requestId] = call
@@ -532,13 +606,22 @@ class EchooAndroidBridge(
                     if (useTools && outcome.functionCallParts.isNotEmpty() && turn >= maxTurns - 1) {
                         emitStreamEvent(requestId, "text", JSONObject().put("text", "\n\n*(Reached max agent tool steps cleanly.)*"))
                     }
-                    val data = JSONObject().put("durationMs", System.currentTimeMillis() - loopStartMs)
+                    val data = JSONObject()
+                        .put("durationMs", System.currentTimeMillis() - loopStartMs)
+                        .put("modelId", modelId)
+                        .put("contextLimit", contextLimit)
                     val u = latestUsage
                     if (u != null) {
-                        data.put("promptTokens", u.promptTokenCount ?: 0)
-                        data.put("outputTokens", u.candidatesTokenCount ?: 0)
+                        val pTok = u.promptTokenCount ?: 0
+                        val oTok = u.candidatesTokenCount ?: 0
+                        val tTok = u.totalTokenCount ?: (pTok + oTok)
+                        data.put("promptTokens", pTok)
+                        data.put("outputTokens", oTok)
                         data.put("cachedTokens", u.cachedContentTokenCount ?: u.cacheReadInputTokens ?: 0)
-                        data.put("totalTokens", u.totalTokenCount ?: 0)
+                        data.put("totalTokens", tTok)
+                        if (contextLimit > 0 && tTok > 0) {
+                            data.put("contextPercent", ((tTok.toDouble() / contextLimit.toDouble()) * 100.0).toInt().coerceIn(1, 100))
+                        }
                     }
                     emitStreamEvent(requestId, "done", data)
                     return@launch
@@ -574,7 +657,15 @@ class EchooAndroidBridge(
                             .put("status", "running")
                     )
 
-                    val execRes = toolExecutor.execute(sessionId, fc.name, fc.args)
+                    val execRes = toolExecutor.execute(
+                        sessionId = sessionId,
+                        name = fc.name,
+                        args = fc.args,
+                        projectId = projectId,
+                        projectName = projectName,
+                        isGitHub = isGitHub,
+                        approvalMode = approvalMode
+                    )
                     val doneToolJson = JSONObject()
                         .put("id", toolId)
                         .put("name", fc.name)
@@ -584,8 +675,13 @@ class EchooAndroidBridge(
                         .put("status", if (execRes.ok) "done" else "error")
                         .put("durationMs", execRes.durationMs)
                         .put("output", execRes.output)
+                    execRes.exitCode?.let { doneToolJson.put("exitCode", it) }
                     execRes.fileOp?.let { doneToolJson.put("fileOp", it) }
+                    execRes.uiAction?.let { doneToolJson.put("uiAction", it) }
                     emitStreamEvent(requestId, "tool", doneToolJson)
+                    execRes.uiAction?.let { action ->
+                        emitStreamEvent(requestId, "ui", action)
+                    }
 
                     responseParts.add(
                         PartDto(
@@ -608,6 +704,91 @@ class EchooAndroidBridge(
                 contents.add(ContentPartDto(role = "user", parts = responseParts))
                 turn++
             }
+        }
+    }
+
+    private fun streamCustomApi(
+        requestId: String,
+        cfg: JSONObject,
+        systemPrompt: String?,
+        historyArr: JSONArray
+    ) {
+        val baseUrl = cfg.optString("baseUrl").trim().trimEnd('/')
+        val apiKey = cfg.optString("apiKey").trim()
+        val apiModel = cfg.optString("model").trim()
+        val startMs = System.currentTimeMillis()
+        cancelledRequests.remove(requestId)
+
+        val msgs = JSONArray()
+        if (!systemPrompt.isNullOrBlank()) {
+            msgs.put(JSONObject().put("role", "system").put("content", systemPrompt))
+        }
+        for (i in 0 until historyArr.length()) {
+            val item = historyArr.optJSONObject(i) ?: continue
+            val role = if (item.optString("role") == "assistant") "assistant" else "user"
+            val text = item.optString("text").trim()
+            if (text.isNotEmpty()) {
+                msgs.put(JSONObject().put("role", role).put("content", text))
+            }
+        }
+        val bodyObj = JSONObject()
+            .put("model", apiModel)
+            .put("messages", msgs)
+            .put("stream", true)
+
+        val url = if (baseUrl.endsWith("/chat/completions")) baseUrl else "$baseUrl/chat/completions"
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $apiKey")
+            .header("Content-Type", "application/json")
+            .header("Accept", "text/event-stream")
+            .post(bodyObj.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+
+        try {
+            val call = byomClient.newCall(req)
+            activeCalls[requestId] = call
+            call.execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    val err = resp.body?.string().orEmpty().take(300)
+                    emitStreamEvent(requestId, "error", JSONObject().put("message", "HTTP ${resp.code}: $err").put("code", resp.code))
+                    return
+                }
+                val stream = resp.body?.byteStream() ?: run {
+                    emitStreamEvent(requestId, "error", JSONObject().put("message", "Empty stream from custom API"))
+                    return
+                }
+                BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { reader ->
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (!line.startsWith("data:")) continue
+                        val raw = line.substring(5).trim()
+                        if (raw.isEmpty() || raw == "[DONE]") continue
+                        runCatching {
+                            val obj = JSONObject(raw)
+                            val choice = obj.optJSONArray("choices")?.optJSONObject(0) ?: return@runCatching
+                            val delta = choice.optJSONObject("delta") ?: choice.optJSONObject("message") ?: return@runCatching
+                            val reason = delta.optString("reasoning_content")
+                            if (reason.isNotEmpty()) emitStreamEvent(requestId, "thought", JSONObject().put("text", reason))
+                            val text = delta.optString("content")
+                            if (text.isNotEmpty()) emitStreamEvent(requestId, "text", JSONObject().put("text", text))
+                        }
+                    }
+                }
+                emitStreamEvent(
+                    requestId,
+                    "done",
+                    JSONObject().put("durationMs", System.currentTimeMillis() - startMs).put("modelId", apiModel)
+                )
+            }
+        } catch (e: Exception) {
+            if (cancelledRequests.remove(requestId)) {
+                emitStreamEvent(requestId, "done", JSONObject().put("durationMs", System.currentTimeMillis() - startMs).put("cancelled", true))
+            } else {
+                emitStreamEvent(requestId, "error", JSONObject().put("message", e.message ?: "Custom API error"))
+            }
+        } finally {
+            activeCalls.remove(requestId)
         }
     }
 
@@ -750,16 +931,56 @@ class EchooAndroidBridge(
 
     @JavascriptInterface
     fun requestAppPermission(kind: String) {
-        val perm = when (kind.lowercase()) {
-            "mic", "microphone" -> Manifest.permission.RECORD_AUDIO
-            "camera" -> Manifest.permission.CAMERA
+        when (kind.lowercase()) {
+            "storage", "files" -> {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                    webView.post { AndroidSystemHelper.openAllFilesAccessSettings(appContext) }
+                } else {
+                    webView.post {
+                        onRequestPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) {
+                            emitToJs("onPermissionUpdated", AndroidSystemHelper.getPermissionsStatusJson(appContext))
+                        }
+                    }
+                }
+                return
+            }
+            "install_apk", "install", "packages" -> {
+                webView.post { AndroidSystemHelper.openInstallPackagesSettings(appContext) }
+                return
+            }
+            "mic", "microphone" -> {
+                webView.post {
+                    onRequestPermission(Manifest.permission.RECORD_AUDIO) {
+                        emitToJs("onPermissionUpdated", AndroidSystemHelper.getPermissionsStatusJson(appContext))
+                    }
+                }
+                return
+            }
+            "camera" -> {
+                webView.post {
+                    onRequestPermission(Manifest.permission.CAMERA) {
+                        emitToJs("onPermissionUpdated", AndroidSystemHelper.getPermissionsStatusJson(appContext))
+                    }
+                }
+                return
+            }
             "notifications", "notif" -> {
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                    Manifest.permission.POST_NOTIFICATIONS
+                    val already = ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                    if (already) {
+                        emitToJs("onPermissionUpdated", AndroidSystemHelper.getPermissionsStatusJson(appContext))
+                    } else {
+                        webView.post {
+                            onRequestPermission(Manifest.permission.POST_NOTIFICATIONS) { ok ->
+                                emitToJs("onPermissionUpdated", AndroidSystemHelper.getPermissionsStatusJson(appContext))
+                                if (!ok) AndroidSystemHelper.openNotificationSettings(appContext)
+                            }
+                        }
+                    }
                 } else {
                     emitToJs("onPermissionUpdated", AndroidSystemHelper.getPermissionsStatusJson(appContext))
-                    return
                 }
+                return
             }
             "settings" -> {
                 openAppSettings()
@@ -769,14 +990,62 @@ class EchooAndroidBridge(
                 openAccessibilitySettings()
                 return
             }
-            else -> return
-        }
-        webView.post {
-            onRequestPermission(perm) {
-                emitToJs("onPermissionUpdated", AndroidSystemHelper.getPermissionsStatusJson(appContext))
-            }
         }
     }
+
+    @JavascriptInterface
+    fun openFileWithSystem(path: String): String =
+        AndroidSystemHelper.openFileWithSystem(appContext, path).toString()
+
+    @JavascriptInterface
+    fun shareFilePath(path: String): String =
+        AndroidSystemHelper.shareFile(appContext, path).toString()
+
+    @JavascriptInterface
+    fun copyFileToDownloads(path: String): String =
+        AndroidSystemHelper.copyFileToDownloads(appContext, path).toString()
+
+    @JavascriptInterface
+    fun listWorkspaceDirJson(path: String): String =
+        AndroidSystemHelper.listDirectoryJson(appContext, path)
+
+    @JavascriptInterface
+    fun readWorkspaceFileJson(path: String): String =
+        AndroidSystemHelper.readFileSnippet(appContext, path).toString()
+
+    @JavascriptInterface
+    fun writeWorkspaceFileJson(path: String, content: String): String {
+        val base = AndroidSystemHelper.getDefaultWorkspaceDir(appContext)
+        val clean = path.trim().removePrefix("file://").replace('\\', '/')
+        if (clean.isBlank()) return JSONObject().put("ok", false).put("message", "Empty path").toString()
+        val file = if (clean.startsWith("/")) File(clean) else File(base, clean)
+        return runCatching {
+            file.parentFile?.mkdirs()
+            file.writeText(content, Charsets.UTF_8)
+            JSONObject().put("ok", true).put("path", file.absolutePath).put("name", file.name).toString()
+        }.getOrElse { e ->
+            JSONObject().put("ok", false).put("message", e.message ?: "Write failed").toString()
+        }
+    }
+
+    @JavascriptInterface
+    fun deleteWorkspaceFileJson(path: String): String {
+        val target = AndroidSystemHelper.resolveExistingFile(appContext, path)
+            ?: return JSONObject().put("ok", false).put("message", "Not found").toString()
+        val ok = runCatching {
+            if (target.isDirectory) target.deleteRecursively() else target.delete()
+        }.getOrDefault(false)
+        return JSONObject().put("ok", ok).put("message", if (ok) "Deleted" else "Delete failed").toString()
+    }
+
+    @JavascriptInterface
+    fun probeDeviceToolsJson(): String = AndroidSystemHelper.probeDeviceToolsJson(appContext)
+
+    @JavascriptInterface
+    fun getCheckpointsJson(): String = toolExecutor.getCheckpointsJson()
+
+    @JavascriptInterface
+    fun restoreCheckpointJson(id: String): String = toolExecutor.restoreCheckpoint(id).toString()
 
     @JavascriptInterface
     fun showNotification(title: String, body: String): Boolean {
