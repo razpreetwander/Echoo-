@@ -55,7 +55,15 @@ class NativeVoiceController(
     @Volatile
     private var ttsReady = false
     private var pendingSpeakText: String? = null
+    private var pendingSpeakLanguage: String = "en-IN"
     private var pendingUtteranceId: String? = null
+    @Volatile
+    private var speechRate: Float = 1.0f
+
+    fun setSpeechRate(rate: Float) {
+        speechRate = rate.coerceIn(0.6f, 2.0f)
+        mainHandler.post { runCatching { tts?.setSpeechRate(speechRate) } }
+    }
 
     fun startListening(language: String = "en-IN", continuous: Boolean = true) {
         sttLanguage = language.ifBlank { "en-IN" }
@@ -84,26 +92,35 @@ class NativeVoiceController(
     }
 
     fun speak(text: String, language: String = "en-IN") {
+        speakQueued(text, language, flush = true, isFinal = true)
+    }
+
+    fun speakQueued(text: String, language: String = "en-IN", flush: Boolean = false, isFinal: Boolean = true) {
         val clean = cleanForSpeech(text)
         if (clean.isBlank()) {
-            emitEvent("ttsDone", JSONObject())
+            if (isFinal) emitEvent("ttsDone", JSONObject())
             return
         }
         mainHandler.post {
-            val utteranceId = UUID.randomUUID().toString()
-            pendingUtteranceId = utteranceId
+            val utteranceId = if (isFinal) UUID.randomUUID().toString() else "clause_${UUID.randomUUID()}"
+            if (isFinal) {
+                pendingUtteranceId = utteranceId
+            }
             val engine = tts
             if (engine == null) {
-                pendingSpeakText = clean
+                pendingSpeakText = if (flush) clean else listOfNotNull(pendingSpeakText, clean).joinToString(" ")
+                pendingSpeakLanguage = language
+                pendingUtteranceId = utteranceId
                 tts = TextToSpeech(appContext) { status ->
                     ttsReady = status == TextToSpeech.SUCCESS
                     if (ttsReady) {
                         configureTtsListener()
-                        selectBestTtsLocale(tts, language)
+                        tts?.setSpeechRate(speechRate)
+                        selectBestTtsLocale(tts, pendingSpeakLanguage)
                         val pending = pendingSpeakText
                         pendingSpeakText = null
                         if (!pending.isNullOrBlank()) {
-                            speakChunked(pending, pendingUtteranceId ?: utteranceId)
+                            speakChunked(pending, pendingUtteranceId ?: utteranceId, flush = true)
                         }
                     } else {
                         pendingSpeakText = null
@@ -111,10 +128,13 @@ class NativeVoiceController(
                     }
                 }
             } else if (!ttsReady) {
-                pendingSpeakText = clean
+                pendingSpeakText = if (flush) clean else listOfNotNull(pendingSpeakText, clean).joinToString(" ")
+                pendingSpeakLanguage = language
+                if (isFinal) pendingUtteranceId = utteranceId
             } else {
+                engine.setSpeechRate(speechRate)
                 selectBestTtsLocale(engine, language)
-                speakChunked(clean, utteranceId)
+                speakChunked(clean, utteranceId, flush = flush)
             }
         }
     }
@@ -282,16 +302,17 @@ class NativeVoiceController(
         })
     }
 
-    private fun speakChunked(clean: String, utteranceId: String) {
+    private fun speakChunked(clean: String, utteranceId: String, flush: Boolean = true) {
         val engine = tts ?: return
         val maxLen = TextToSpeech.getMaxSpeechInputLength().coerceAtMost(3500)
+        val firstMode = if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
         if (clean.length <= maxLen) {
-            engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+            engine.speak(clean, firstMode, null, utteranceId)
             return
         }
         val chunks = clean.chunked(maxLen)
         chunks.forEachIndexed { idx, part ->
-            val mode = if (idx == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+            val mode = if (idx == 0) firstMode else TextToSpeech.QUEUE_ADD
             val id = if (idx == chunks.lastIndex) utteranceId else "part_$idx"
             engine.speak(part, mode, null, id)
         }

@@ -2,27 +2,40 @@ package com.echoo.app.api
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioTrack
 import android.media.MediaPlayer
+import android.media.PlaybackParams
+import android.os.Build
 import android.util.Log
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.net.URLEncoder
 import java.security.MessageDigest
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Fish.audio TTS & Voice Library service.
- * Uses zero-cost developer free tiers (`s3-pro-free` and `s2.1-pro-free`) by default
- * with automatic fallback between free models and device offline TTS so credits never drain.
+ * Streams real-time raw PCM (24kHz) into Android AudioTrack with 1-ahead clause pipelining
+ * so playback starts as soon as first audio bytes arrive, with s3-pro-free <-> s2.1-pro-free
+ * and device offline fallback so credits never drain.
  */
 class FishAudioTtsService(context: Context) {
 
@@ -35,6 +48,8 @@ class FishAudioTtsService(context: Context) {
         private const val KEY_VOICE_ID = "fish_voice_id"
         private const val KEY_VOICE_NAME = "fish_voice_name"
         private const val KEY_ENABLED = "fish_enabled"
+        private const val KEY_STREAM_AUDIO = "fish_stream_audio"
+        private const val KEY_SPEED = "fish_speed"
         private const val KEY_CUSTOM_VOICES = "fish_custom_voices"
 
         const val DEFAULT_API_KEY = "sk-fish-kOlggOeL4WEjQb3jv8gEdW63Pwx0m3o8zCpb8BoYKBJ0bgcpv"
@@ -43,7 +58,8 @@ class FishAudioTtsService(context: Context) {
         const val VOICE_ANDROID_OFFLINE = "android_offline"
 
         private const val BASE_URL = "https://api.fish.audio"
-        private const val MAX_CACHE_FILES = 35
+        private const val PCM_SAMPLE_RATE = 24000
+        private const val MAX_CACHE_FILES = 45
     }
 
     data class VoicePreset(
@@ -97,15 +113,36 @@ class FishAudioTtsService(context: Context) {
         .writeTimeout(15, TimeUnit.SECONDS)
         .build()
 
+    private val prefetchExecutor = Executors.newFixedThreadPool(2) { r ->
+        Thread(r, "EchooFishPrefetch").apply { isDaemon = true }
+    }
     private val playGeneration = AtomicInteger(0)
-    private val activeCall = AtomicReference<Call?>(null)
+    private val activeCalls = ConcurrentHashMap.newKeySet<Call>()
     private val playerLock = Any()
     private var mediaPlayer: MediaPlayer? = null
+    private var audioTrack: AudioTrack? = null
+
+    private data class StreamTask(
+        val isEnd: Boolean = false,
+        val rawText: String = "",
+        val future: CompletableFuture<AudioSource?>? = null
+    )
+
+    private sealed class AudioSource {
+        class LivePcm(val response: Response, val stream: InputStream, val cacheTarget: File, val modelUsed: String) : AudioSource()
+        class CachedPcm(val file: File, val modelUsed: String) : AudioSource()
+        class CachedMp3(val file: File, val modelUsed: String) : AudioSource()
+    }
+
+    @Volatile
+    private var activeQueueGen: Int = -1
+    @Volatile
+    private var activeQueue: LinkedBlockingQueue<StreamTask>? = null
 
     @Volatile
     private var lastEngineUsed: String = ""
     @Volatile
-    private var lastStatusNote: String = "Free tier ready ($MODEL_S3_FREE)"
+    private var lastStatusNote: String = "Streaming PCM Ready ($MODEL_S3_FREE)"
 
     var apiKey: String
         get() = prefs.getString(KEY_API_KEY, DEFAULT_API_KEY)?.takeIf { it.isNotBlank() } ?: DEFAULT_API_KEY
@@ -138,6 +175,14 @@ class FishAudioTtsService(context: Context) {
     var isEnabled: Boolean
         get() = prefs.getBoolean(KEY_ENABLED, true)
         set(value) = prefs.edit().putBoolean(KEY_ENABLED, value).apply()
+
+    var streamAudioEnabled: Boolean
+        get() = prefs.getBoolean(KEY_STREAM_AUDIO, true)
+        set(value) = prefs.edit().putBoolean(KEY_STREAM_AUDIO, value).apply()
+
+    var playbackSpeed: Float
+        get() = prefs.getFloat(KEY_SPEED, 1.0f).coerceIn(0.75f, 2.0f)
+        set(value) = prefs.edit().putFloat(KEY_SPEED, value.coerceIn(0.75f, 2.0f)).apply()
 
     fun shouldUseFish(): Boolean {
         return isEnabled && selectedVoiceId != VOICE_ANDROID_OFFLINE && apiKey.isNotBlank()
@@ -177,6 +222,8 @@ class FishAudioTtsService(context: Context) {
         }
         return JSONObject()
             .put("enabled", isEnabled)
+            .put("streamAudio", streamAudioEnabled)
+            .put("speed", playbackSpeed.toDouble())
             .put("model", ttsModel)
             .put("voiceId", selectedVoiceId)
             .put("voiceName", selectedVoiceName)
@@ -311,87 +358,236 @@ class FishAudioTtsService(context: Context) {
 
     /**
      * Synthesizes & plays speech using Fish.audio free models (s3-pro-free <-> s2.1-pro-free fallback).
-     * Automatically falls back to [onOfflineFallback] if Fish.audio is unreachable or rate-limited.
+     * Uses fast-first chunking (short initial phrase <= 65 chars) + live chunked PCM AudioTrack
+     * streaming with 1-ahead concurrent pre-fetching so audio begins as soon as the first words arrive.
      */
     fun speak(
         cleanText: String,
         onCompleted: (errorMsg: String?) -> Unit,
         onOfflineFallback: (String) -> Unit
     ) {
-        val gen = playGeneration.incrementAndGet()
-        cancelNetworkAndPlayer()
-
         val text = cleanText.trim()
         if (text.isBlank()) {
+            stop()
             onCompleted(null)
             return
         }
+        val gen = beginStreamSession(onCompleted, onOfflineFallback)
+        val chunks = splitFastFirstChunks(text, firstMaxChars = 65, nextMaxChars = 220)
+        for (chunk in chunks) {
+            if (playGeneration.get() != gen) return
+            enqueueClauseForGen(gen, chunk)
+        }
+        finishStreamSessionForGen(gen)
+    }
+
+    /** Starts an incremental speech queue for streaming LLM replies clause-by-clause. */
+    fun beginStreamSession(
+        onCompleted: (errorMsg: String?) -> Unit,
+        onOfflineFallback: (String) -> Unit
+    ): Int {
+        val gen = playGeneration.incrementAndGet()
+        cancelNetworkAndPlayer()
+        val queue = LinkedBlockingQueue<StreamTask>()
+        activeQueueGen = gen
+        activeQueue = queue
+
+        Thread {
+            var track: AudioTrack? = null
+            var totalWrittenBytes = 0L
+            var playedAnyAudio = false
+            val rawPlayedFallbackBuf = StringBuilder()
+            try {
+                while (playGeneration.get() == gen) {
+                    val task = queue.take()
+                    if (playGeneration.get() != gen) break
+
+                    if (task.isEnd) {
+                        drainPcmTrackSafely(track, totalWrittenBytes, gen)
+                        releaseTrack(track)
+                        track = null
+                        if (playGeneration.get() == gen) {
+                            onCompleted(null)
+                        }
+                        break
+                    }
+
+                    if (task.rawText.isNotBlank()) {
+                        if (rawPlayedFallbackBuf.isNotEmpty()) rawPlayedFallbackBuf.append(' ')
+                        rawPlayedFallbackBuf.append(task.rawText)
+                    }
+
+                    val source = runCatching { task.future?.get() }.getOrNull()
+                    if (playGeneration.get() != gen) {
+                        (source as? AudioSource.LivePcm)?.let { runCatching { it.response.close() } }
+                        break
+                    }
+
+                    if (source == null) {
+                        if (!playedAnyAudio && playGeneration.get() == gen) {
+                            val remainingText = drainPendingTaskTexts(queue, task.rawText)
+                            releaseTrack(track)
+                            track = null
+                            lastEngineUsed = "android-offline-fallback"
+                            lastStatusNote = "Switched to device voice (Fish free endpoint busy/offline)"
+                            onOfflineFallback(remainingText)
+                            break
+                        }
+                        continue
+                    }
+
+                    when (source) {
+                        is AudioSource.CachedPcm -> {
+                            lastEngineUsed = "${source.modelUsed} ($selectedVoiceName · PCM)"
+                            lastStatusNote = "Instant Cache (${source.modelUsed}, \$0.00)"
+                            if (track == null) track = createPcmTrack(gen)
+                            val t = track ?: break
+                            val bytes = streamCachedPcmToTrack(source.file, t, gen)
+                            if (bytes < 0 || playGeneration.get() != gen) break
+                            totalWrittenBytes += bytes
+                            playedAnyAudio = true
+                        }
+                        is AudioSource.LivePcm -> {
+                            lastEngineUsed = "${source.modelUsed} ($selectedVoiceName · Live PCM)"
+                            lastStatusNote = "Live Streaming PCM (${source.modelUsed}, \$0.00)"
+                            if (track == null) track = createPcmTrack(gen)
+                            val t = track ?: run {
+                                runCatching { source.response.close() }
+                                break
+                            }
+                            val bytes = streamLivePcmToTrack(source, t, gen)
+                            if (bytes < 0 || playGeneration.get() != gen) break
+                            totalWrittenBytes += bytes
+                            if (bytes > 0L) playedAnyAudio = true
+                        }
+                        is AudioSource.CachedMp3 -> {
+                            lastEngineUsed = "${source.modelUsed} ($selectedVoiceName · MP3)"
+                            lastStatusNote = "Playing MP3 (${source.modelUsed}, \$0.00)"
+                            if (track != null) {
+                                drainPcmTrackSafely(track, totalWrittenBytes, gen)
+                                releaseTrack(track)
+                                track = null
+                                totalWrittenBytes = 0L
+                            }
+                            val ok = playFileBlocking(source.file, gen)
+                            if (!ok || playGeneration.get() != gen) break
+                            playedAnyAudio = true
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Fish streaming player error: ${e.message}")
+                if (playGeneration.get() == gen && !playedAnyAudio) {
+                    val fallbackTxt = rawPlayedFallbackBuf.toString().ifBlank { "" }
+                    if (fallbackTxt.isNotBlank()) onOfflineFallback(fallbackTxt)
+                    else onCompleted(e.message)
+                }
+            } finally {
+                releaseTrack(track)
+            }
+        }.apply {
+            name = "EchooFishStreamPlayer"
+            isDaemon = true
+            start()
+        }
+        return gen
+    }
+
+    /** Enqueues a clause to the currently active streaming session so prefetching starts immediately. */
+    fun enqueueStreamClause(clauseText: String): Boolean {
+        val gen = activeQueueGen
+        if (gen <= 0 || playGeneration.get() != gen) return false
+        return enqueueClauseForGen(gen, clauseText)
+    }
+
+    /** Marks the active streaming session complete after all enqueued clauses play out. */
+    fun finishStreamSession() {
+        val gen = activeQueueGen
+        if (gen > 0 && playGeneration.get() == gen) {
+            finishStreamSessionForGen(gen)
+        }
+    }
+
+    private fun enqueueClauseForGen(gen: Int, rawClause: String): Boolean {
+        val clause = rawClause.trim()
+        if (clause.isBlank()) return true
+        val q = activeQueue ?: return false
+        if (playGeneration.get() != gen) return false
 
         val voiceId = selectedVoiceId
         val primaryModel = ttsModel
         val secondaryModel = if (primaryModel == MODEL_S3_FREE) MODEL_S21_FREE else MODEL_S3_FREE
-        val chunks = splitIntoSpeechChunks(text, maxChars = 1100)
 
-        Thread {
+        val future = CompletableFuture<AudioSource?>()
+        prefetchExecutor.execute {
             try {
-                for (chunk in chunks) {
-                    if (playGeneration.get() != gen) return@Thread
-
-                    var audioFile = fetchOrCacheChunk(chunk, voiceId, primaryModel, gen)
-                    var usedModel = primaryModel
-                    if (audioFile == null && playGeneration.get() == gen) {
-                        Log.w(TAG, "$primaryModel failed/rate-limited; retrying free fallback $secondaryModel")
-                        audioFile = fetchOrCacheChunk(chunk, voiceId, secondaryModel, gen)
-                        usedModel = secondaryModel
-                    }
-
-                    if (playGeneration.get() != gen) return@Thread
-
-                    if (audioFile == null) {
-                        lastEngineUsed = "android-offline-fallback"
-                        lastStatusNote = "Switched to device voice (Fish free endpoint busy/offline)"
-                        onOfflineFallback(text)
-                        return@Thread
-                    }
-
-                    lastEngineUsed = "$usedModel ($selectedVoiceName)"
-                    lastStatusNote = "Active: $usedModel ($0.00)"
-                    val playedOk = playFileBlocking(audioFile, gen)
-                    if (!playedOk || playGeneration.get() != gen) {
-                        if (playGeneration.get() == gen) {
-                            onOfflineFallback(text)
-                        }
-                        return@Thread
+                if (playGeneration.get() != gen) {
+                    future.complete(null)
+                    return@execute
+                }
+                var src: AudioSource? = null
+                if (streamAudioEnabled) {
+                    src = openPcmStreamWithFallback(clause, voiceId, primaryModel, secondaryModel, gen)
+                }
+                if (src == null && playGeneration.get() == gen) {
+                    val mp3 = fetchOrCacheMp3(clause, voiceId, primaryModel, gen)
+                        ?: if (playGeneration.get() == gen) fetchOrCacheMp3(clause, voiceId, secondaryModel, gen) else null
+                    if (mp3 != null) {
+                        src = AudioSource.CachedMp3(mp3, primaryModel)
                     }
                 }
-                if (playGeneration.get() == gen) {
-                    onCompleted(null)
-                }
+                future.complete(src)
             } catch (e: Exception) {
-                Log.w(TAG, "Fish TTS error: ${e.message}")
-                if (playGeneration.get() == gen) {
-                    onOfflineFallback(text)
-                }
+                Log.w(TAG, "Prefetch clause error: ${e.message}")
+                future.complete(null)
             }
-        }.apply {
-            name = "EchooFishTtsPlayer"
-            isDaemon = true
-            start()
         }
+        q.offer(StreamTask(isEnd = false, rawText = clause, future = future))
+        return true
+    }
+
+    private fun finishStreamSessionForGen(gen: Int) {
+        if (playGeneration.get() == gen) {
+            activeQueue?.offer(StreamTask(isEnd = true))
+        }
+    }
+
+    private fun drainPendingTaskTexts(queue: LinkedBlockingQueue<StreamTask>, firstText: String): String {
+        val sb = StringBuilder(firstText.trim())
+        while (true) {
+            val next = queue.poll() ?: break
+            if (!next.isEnd && next.rawText.isNotBlank()) {
+                if (sb.isNotEmpty()) sb.append(' ')
+                sb.append(next.rawText)
+            }
+        }
+        return sb.toString().trim()
     }
 
     fun stop() {
         playGeneration.incrementAndGet()
+        activeQueue?.offer(StreamTask(isEnd = true))
+        activeQueue = null
+        activeQueueGen = -1
         cancelNetworkAndPlayer()
     }
 
     fun destroy() {
         stop()
+        runCatching { prefetchExecutor.shutdownNow() }
     }
 
     private fun cancelNetworkAndPlayer() {
-        activeCall.getAndSet(null)?.let { runCatching { it.cancel() } }
+        val snapshot = activeCalls.toList()
+        activeCalls.clear()
+        snapshot.forEach { runCatching { it.cancel() } }
         synchronized(playerLock) {
+            audioTrack?.let { tr ->
+                runCatching { tr.pause() }
+                runCatching { tr.flush() }
+                runCatching { tr.release() }
+            }
+            audioTrack = null
             mediaPlayer?.let { mp ->
                 runCatching {
                     if (mp.isPlaying) mp.stop()
@@ -402,7 +598,239 @@ class FishAudioTtsService(context: Context) {
         }
     }
 
-    private fun fetchOrCacheChunk(text: String, voiceId: String, model: String, gen: Int): File? {
+    private fun createPcmTrack(gen: Int): AudioTrack? {
+        if (playGeneration.get() != gen) return null
+        val minBuf = AudioTrack.getMinBufferSize(
+            PCM_SAMPLE_RATE,
+            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(8192)
+        val bufBytes = (minBuf * 3).coerceAtLeast(16384)
+        val track = AudioTrack(
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build(),
+            AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(PCM_SAMPLE_RATE)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                .build(),
+            bufBytes,
+            AudioTrack.MODE_STREAM,
+            AudioManager.AUDIO_SESSION_ID_GENERATE
+        )
+        val spd = playbackSpeed
+        if (spd != 1.0f) {
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    track.playbackParams = PlaybackParams().setSpeed(spd)
+                } else {
+                    track.playbackRate = (PCM_SAMPLE_RATE * spd).toInt().coerceIn(8000, 48000)
+                }
+            }
+        }
+        synchronized(playerLock) {
+            if (playGeneration.get() != gen) {
+                runCatching { track.release() }
+                return null
+            }
+            audioTrack?.let { prev ->
+                runCatching { prev.pause() }
+                runCatching { prev.flush() }
+                runCatching { prev.release() }
+            }
+            audioTrack = track
+        }
+        track.play()
+        return track
+    }
+
+    private fun releaseTrack(track: AudioTrack?) {
+        if (track == null) return
+        synchronized(playerLock) {
+            if (audioTrack === track) {
+                audioTrack = null
+            }
+        }
+        runCatching { track.pause() }
+        runCatching { track.flush() }
+        runCatching { track.release() }
+    }
+
+    private fun drainPcmTrackSafely(track: AudioTrack?, totalWrittenBytes: Long, gen: Int) {
+        if (track == null || totalWrittenBytes <= 0L || playGeneration.get() != gen) return
+        val totalFrames = (totalWrittenBytes / 2L).coerceAtLeast(0L)
+        runCatching { track.stop() }
+        val deadline = System.currentTimeMillis() + 3000L
+        while (playGeneration.get() == gen && System.currentTimeMillis() < deadline) {
+            val head = track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+            if (head >= totalFrames - 120L) break
+            Thread.sleep(40L)
+        }
+    }
+
+    private fun streamCachedPcmToTrack(file: File, track: AudioTrack, gen: Int): Long {
+        var totalWritten = 0L
+        val buf = ByteArray(4096)
+        FileInputStream(file).use { fis ->
+            while (playGeneration.get() == gen) {
+                val read = fis.read(buf)
+                if (read <= 0) break
+                val evenLen = read and 1.inv()
+                if (evenLen > 0) {
+                    val w = writeBlockingEven(track, buf, evenLen, gen)
+                    if (w < 0) return -1L
+                    totalWritten += w
+                }
+            }
+        }
+        return totalWritten
+    }
+
+    private fun streamLivePcmToTrack(src: AudioSource.LivePcm, track: AudioTrack, gen: Int): Long {
+        var totalWritten = 0L
+        val buf = ByteArray(4096)
+        var hasCarry = false
+        var carryByte: Byte = 0
+        val cacheAccum = ByteArrayOutputStream(32768)
+        var naturalEof = false
+
+        try {
+            src.stream.use { ins ->
+                while (playGeneration.get() == gen) {
+                    val read = ins.read(buf, if (hasCarry) 1 else 0, buf.size - if (hasCarry) 1 else 0)
+                    if (read < 0) {
+                        naturalEof = true
+                        break
+                    }
+                    val total = if (hasCarry) {
+                        buf[0] = carryByte
+                        read + 1
+                    } else read
+                    if (total <= 0) continue
+
+                    val evenLen = total and 1.inv()
+                    hasCarry = (total and 1) != 0
+                    if (hasCarry) carryByte = buf[total - 1]
+
+                    if (evenLen > 0) {
+                        if (cacheAccum.size() + evenLen <= 3 * 1024 * 1024) {
+                            cacheAccum.write(buf, 0, evenLen)
+                        }
+                        val w = writeBlockingEven(track, buf, evenLen, gen)
+                        if (w < 0) return -1L
+                        totalWritten += w
+                    }
+                }
+            }
+        } finally {
+            runCatching { src.response.close() }
+        }
+
+        if (naturalEof && playGeneration.get() == gen && totalWritten > 1024L && cacheAccum.size() == totalWritten.toInt()) {
+            runCatching {
+                val tmp = File(cacheDir, "${src.cacheTarget.name}.tmp")
+                FileOutputStream(tmp).use { it.write(cacheAccum.toByteArray()) }
+                if (!tmp.renameTo(src.cacheTarget)) {
+                    tmp.copyTo(src.cacheTarget, overwrite = true)
+                    tmp.delete()
+                }
+                pruneOldCache()
+            }
+        }
+        return totalWritten
+    }
+
+    private fun writeBlockingEven(track: AudioTrack, buf: ByteArray, len: Int, gen: Int): Int {
+        var offset = 0
+        while (offset < len && playGeneration.get() == gen) {
+            val written = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                track.write(buf, offset, len - offset, AudioTrack.WRITE_BLOCKING)
+            } else {
+                track.write(buf, offset, len - offset)
+            }
+            if (written < 0) return -1
+            if (written == 0) {
+                Thread.sleep(8L)
+                continue
+            }
+            offset += written
+        }
+        return if (playGeneration.get() == gen) offset else -1
+    }
+
+    private fun openPcmStreamWithFallback(
+        text: String,
+        voiceId: String,
+        primaryModel: String,
+        secondaryModel: String,
+        gen: Int
+    ): AudioSource? {
+        openPcmStreamSingle(text, voiceId, primaryModel, gen)?.let { return it }
+        if (playGeneration.get() != gen) return null
+        Log.w(TAG, "PCM stream retry on fallback model $secondaryModel")
+        return openPcmStreamSingle(text, voiceId, secondaryModel, gen)
+    }
+
+    private fun openPcmStreamSingle(text: String, voiceId: String, model: String, gen: Int): AudioSource? {
+        if (playGeneration.get() != gen) return null
+        val hash = sha256("pcm24k|$model|$voiceId|$text")
+        val cached = File(cacheDir, "$hash.pcm")
+        if (cached.exists() && cached.length() > 1024L) {
+            cached.setLastModified(System.currentTimeMillis())
+            return AudioSource.CachedPcm(cached, model)
+        }
+
+        val key = apiKey
+        if (key.isBlank()) return null
+
+        val payloadJson = JSONObject()
+            .put("text", text)
+            .put("format", "pcm")
+            .put("sample_rate", PCM_SAMPLE_RATE)
+            .put("latency", "balanced")
+            .put("chunk_length", 100)
+        if (voiceId.isNotBlank() && voiceId != VOICE_ANDROID_OFFLINE) {
+            payloadJson.put("reference_id", voiceId)
+        }
+
+        val req = Request.Builder()
+            .url("$BASE_URL/v1/tts")
+            .header("Authorization", "Bearer $key")
+            .header("Content-Type", "application/json")
+            .header("model", model)
+            .header("User-Agent", "EchooApp/1.0")
+            .post(payloadJson.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+
+        val call = client.newCall(req)
+        activeCalls.add(call)
+        return try {
+            val resp = call.execute()
+            if (!resp.isSuccessful) {
+                val err = runCatching { resp.body?.string().orEmpty().take(180) }.getOrDefault("")
+                resp.close()
+                activeCalls.remove(call)
+                Log.w(TAG, "Fish PCM HTTP ${resp.code} on $model: $err")
+                return null
+            }
+            val body = resp.body
+            if (body == null) {
+                resp.close()
+                activeCalls.remove(call)
+                return null
+            }
+            // Note: keep call tracked while streaming; cleaned up on cancelNetworkAndPlayer or GC after close
+            AudioSource.LivePcm(resp, body.byteStream(), cached, model)
+        } catch (e: Exception) {
+            activeCalls.remove(call)
+            Log.w(TAG, "Fish PCM network error on $model: ${e.message}")
+            null
+        }
+    }
+
+    private fun fetchOrCacheMp3(text: String, voiceId: String, model: String, gen: Int): File? {
         if (playGeneration.get() != gen) return null
         val hash = sha256("$model|$voiceId|$text")
         val cached = File(cacheDir, "$hash.mp3")
@@ -432,13 +860,13 @@ class FishAudioTtsService(context: Context) {
             .build()
 
         val call = client.newCall(req)
-        activeCall.set(call)
+        activeCalls.add(call)
         return try {
             call.execute().use { resp ->
-                activeCall.compareAndSet(call, null)
+                activeCalls.remove(call)
                 if (!resp.isSuccessful) {
                     val err = resp.body?.string().orEmpty().take(180)
-                    Log.w(TAG, "Fish TTS HTTP ${resp.code} on $model: $err")
+                    Log.w(TAG, "Fish MP3 HTTP ${resp.code} on $model: $err")
                     return null
                 }
                 val bytes = resp.body?.bytes() ?: return null
@@ -453,8 +881,8 @@ class FishAudioTtsService(context: Context) {
                 cached
             }
         } catch (e: Exception) {
-            activeCall.compareAndSet(call, null)
-            Log.w(TAG, "Fish TTS network error on $model: ${e.message}")
+            activeCalls.remove(call)
+            Log.w(TAG, "Fish MP3 network error on $model: ${e.message}")
             null
         }
     }
@@ -480,6 +908,10 @@ class FishAudioTtsService(context: Context) {
                 true
             }
             mp.prepare()
+            val spd = playbackSpeed
+            if (spd != 1.0f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                runCatching { mp.playbackParams = PlaybackParams().setSpeed(spd) }
+            }
             if (playGeneration.get() != gen) {
                 mp.release()
                 return false
@@ -497,7 +929,7 @@ class FishAudioTtsService(context: Context) {
             }
             mp.start()
             while (playGeneration.get() == gen) {
-                if (doneLatch.await(150L, TimeUnit.MILLISECONDS)) break
+                if (doneLatch.await(120L, TimeUnit.MILLISECONDS)) break
             }
             return ok && playGeneration.get() == gen
         } catch (e: Exception) {
@@ -516,29 +948,41 @@ class FishAudioTtsService(context: Context) {
         }
     }
 
-    private fun splitIntoSpeechChunks(text: String, maxChars: Int): List<String> {
-        if (text.length <= maxChars) return listOf(text)
+    private fun splitFastFirstChunks(text: String, firstMaxChars: Int, nextMaxChars: Int): List<String> {
         val result = mutableListOf<String>()
         var remaining = text.trim()
-        while (remaining.length > maxChars) {
+        var isFirst = true
+        while (remaining.isNotEmpty()) {
+            val limit = if (isFirst) firstMaxChars else nextMaxChars
+            if (remaining.length <= limit) {
+                result.add(remaining)
+                break
+            }
             var splitAt = -1
-            for (delim in listOf(". ", "। ", "? ", "! ", "\n", ", ")) {
-                val idx = remaining.lastIndexOf(delim, maxChars)
-                if (idx > maxChars / 3) {
+            val minFloor = if (isFirst) 12 else limit / 3
+            val delims = if (isFirst) {
+                listOf(". ", "। ", "? ", "! ", "\n", ", ", "; ", ": ", " ")
+            } else {
+                listOf(". ", "। ", "? ", "! ", "\n", ", ", " ")
+            }
+            for (delim in delims) {
+                val idx = remaining.lastIndexOf(delim, limit)
+                if (idx >= minFloor) {
                     splitAt = idx + delim.length
                     break
                 }
             }
-            if (splitAt <= 0) splitAt = maxChars
-            result.add(remaining.substring(0, splitAt).trim())
+            if (splitAt <= 0) splitAt = limit
+            val piece = remaining.substring(0, splitAt).trim()
+            if (piece.isNotEmpty()) result.add(piece)
             remaining = remaining.substring(splitAt).trim()
+            isFirst = false
         }
-        if (remaining.isNotBlank()) result.add(remaining)
         return result
     }
 
     private fun pruneOldCache() {
-        val files = cacheDir.listFiles { f -> f.isFile && f.name.endsWith(".mp3") } ?: return
+        val files = cacheDir.listFiles { f -> f.isFile && (f.name.endsWith(".mp3") || f.name.endsWith(".pcm")) } ?: return
         if (files.size <= MAX_CACHE_FILES) return
         files.sortedBy { it.lastModified() }
             .take(files.size - MAX_CACHE_FILES)

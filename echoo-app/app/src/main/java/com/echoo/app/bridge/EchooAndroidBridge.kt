@@ -556,6 +556,14 @@ class EchooAndroidBridge(
             val projectName = req.optString("projectName").takeIf { it.isNotBlank() }
             val isGitHub = req.optBoolean("isGitHub", false)
             val approvalMode = req.optString("approvalMode", "auto").ifBlank { "auto" }
+            val denyRulesArr = req.optJSONArray("denyRules")
+            val denyRules = buildList {
+                if (denyRulesArr != null) {
+                    for (i in 0 until denyRulesArr.length()) {
+                        denyRulesArr.optString(i).trim().takeIf { it.isNotEmpty() }?.let { add(it) }
+                    }
+                }
+            }
             val contextLimit = req.optInt("contextLimit", 0)
             val envContext = req.optString("envContext").takeIf { it.isNotBlank() }
             val customApi = req.optJSONObject("customApi")
@@ -776,7 +784,8 @@ class EchooAndroidBridge(
                         projectId = projectId,
                         projectName = projectName,
                         isGitHub = isGitHub,
-                        approvalMode = approvalMode
+                        approvalMode = approvalMode,
+                        denyRules = denyRules
                     )
                     val doneToolJson = JSONObject()
                         .put("id", toolId)
@@ -941,10 +950,21 @@ class EchooAndroidBridge(
         voiceController.cancelListening()
     }
 
+    @Volatile
+    private var streamVoiceLang: String = "en-IN"
+    @Volatile
+    private var streamUsesFish: Boolean = false
+    @Volatile
+    private var streamOfflineFirst: Boolean = true
+    @Volatile
+    private var streamOfflinePending: String? = null
+    private val streamOfflineLock = Any()
+
     @JavascriptInterface
     fun speakText(text: String, language: String) {
         fishAudio.stop()
         voiceController.stopSpeaking()
+        synchronized(streamOfflineLock) { streamOfflinePending = null }
         val clean = NativeVoiceController.cleanSpeechText(text)
         if (clean.isBlank()) {
             emitToJs("ttsDone", JSONObject().toString())
@@ -968,7 +988,75 @@ class EchooAndroidBridge(
     }
 
     @JavascriptInterface
+    fun beginStreamingSpeech(language: String) {
+        fishAudio.stop()
+        voiceController.stopSpeaking()
+        streamVoiceLang = language.ifBlank { "en-IN" }
+        synchronized(streamOfflineLock) {
+            streamOfflineFirst = true
+            streamOfflinePending = null
+        }
+        streamUsesFish = fishAudio.shouldUseFish()
+        if (streamUsesFish) {
+            fishAudio.beginStreamSession(
+                onCompleted = { err ->
+                    val payload = JSONObject()
+                    if (err != null) payload.put("error", err)
+                    emitToJs("ttsDone", payload.toString())
+                },
+                onOfflineFallback = { fallbackText ->
+                    voiceController.speak(fallbackText, streamVoiceLang)
+                }
+            )
+        }
+    }
+
+    @JavascriptInterface
+    fun enqueueSpeechChunk(clause: String, language: String) {
+        val clean = NativeVoiceController.cleanSpeechText(clause)
+        if (clean.isBlank()) return
+        val lang = language.ifBlank { streamVoiceLang }
+        if (streamUsesFish) {
+            fishAudio.enqueueStreamClause(clean)
+        } else {
+            val toSpeakNow: String?
+            val flushNow: Boolean
+            synchronized(streamOfflineLock) {
+                toSpeakNow = streamOfflinePending
+                flushNow = streamOfflineFirst
+                if (toSpeakNow != null) streamOfflineFirst = false
+                streamOfflinePending = clean
+            }
+            if (toSpeakNow != null) {
+                voiceController.speakQueued(toSpeakNow, lang, flush = flushNow, isFinal = false)
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun endStreamingSpeech(language: String) {
+        val lang = language.ifBlank { streamVoiceLang }
+        if (streamUsesFish) {
+            fishAudio.finishStreamSession()
+        } else {
+            val lastClause: String?
+            val flushNow: Boolean
+            synchronized(streamOfflineLock) {
+                lastClause = streamOfflinePending
+                streamOfflinePending = null
+                flushNow = streamOfflineFirst
+            }
+            if (lastClause != null) {
+                voiceController.speakQueued(lastClause, lang, flush = flushNow, isFinal = true)
+            } else {
+                emitToJs("ttsDone", JSONObject().toString())
+            }
+        }
+    }
+
+    @JavascriptInterface
     fun stopSpeaking() {
+        synchronized(streamOfflineLock) { streamOfflinePending = null }
         fishAudio.stop()
         voiceController.stopSpeaking()
     }
@@ -992,6 +1080,24 @@ class EchooAndroidBridge(
             fishAudio.apiKey = apiKey
         }
         emitToJs("onFishConfigUpdated", fishAudio.getConfigJson())
+    }
+
+    @JavascriptInterface
+    fun setFishVoiceSpeed(speed: Float) {
+        fishAudio.playbackSpeed = speed
+        voiceController.setSpeechRate(speed)
+        emitToJs("onFishConfigUpdated", fishAudio.getConfigJson())
+    }
+
+    @JavascriptInterface
+    fun setFishStreamAudio(enabled: Boolean) {
+        fishAudio.streamAudioEnabled = enabled
+        emitToJs("onFishConfigUpdated", fishAudio.getConfigJson())
+    }
+
+    @JavascriptInterface
+    fun vibrateAlert(style: String) {
+        AndroidSystemHelper.vibrateAlert(appContext, style)
     }
 
     @JavascriptInterface

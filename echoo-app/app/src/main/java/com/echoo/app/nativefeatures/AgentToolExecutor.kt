@@ -272,7 +272,8 @@ class AgentToolExecutor(
         projectId: String? = null,
         projectName: String? = null,
         isGitHub: Boolean = false,
-        approvalMode: String = "auto"
+        approvalMode: String = "auto",
+        denyRules: List<String> = emptyList()
     ): AgentToolResult = withContext(Dispatchers.IO) {
         val started = System.currentTimeMillis()
         fun elapsed() = (System.currentTimeMillis() - started).coerceAtLeast(1L)
@@ -285,9 +286,34 @@ class AgentToolExecutor(
                 toolType,
                 verb,
                 target,
-                "Blocked by Agent Security policy ('Read-Only Safe Mode'). User can change this in Agent -> Security & Approval Policy.",
+                "Blocked by Agent Security policy ('Read-Only Safe Mode'). User can change this in Agent -> Security, Presets & Rules.",
                 elapsed()
             )
+        }
+
+        if (denyRules.isNotEmpty()) {
+            val (toolType, verb, target) = previewMeta(name, args)
+            val actionTag = when (name) {
+                "run_shell" -> "shell"
+                "write_file", "edit_file" -> "write"
+                "read_file", "list_files", "search_files" -> "read"
+                "fetch_url" -> "web"
+                else -> name
+            }
+            val cmdArg = args?.get("command")?.jsonPrimitive?.contentOrNull
+                ?: args?.get("path")?.jsonPrimitive?.contentOrNull
+                ?: args?.get("url")?.jsonPrimitive?.contentOrNull
+                ?: target
+            val matchedRule = denyRules.firstOrNull { rule -> matchesPermissionRule(rule, actionTag, cmdArg) }
+            if (matchedRule != null) {
+                return@withContext failResult(
+                    toolType,
+                    verb,
+                    target,
+                    "Blocked by Agent Security Deny Rule `$matchedRule` (configurable in Agent -> Security, Presets & Rules).",
+                    elapsed()
+                )
+            }
         }
 
         try {
@@ -694,6 +720,33 @@ class AgentToolExecutor(
         return if (filePath == rootPath) "."
         else if (filePath.startsWith("$rootPath${File.separator}")) filePath.removePrefix("$rootPath${File.separator}").replace(File.separatorChar, '/')
         else filePath
+    }
+
+    private fun matchesPermissionRule(rule: String, actionTag: String, target: String): Boolean {
+        val clean = rule.trim()
+        if (clean.isEmpty()) return false
+        val open = clean.indexOf('(')
+        val close = clean.lastIndexOf(')')
+        if (open <= 0 || close <= open) {
+            return target.contains(clean, ignoreCase = true)
+        }
+        val ruleAction = clean.substring(0, open).trim().lowercase()
+        if (ruleAction != "*" && ruleAction != actionTag.lowercase()) return false
+        val pattern = clean.substring(open + 1, close).trim()
+        if (pattern.isEmpty() || pattern == "*") return true
+        val regexStr = buildString {
+            append(".*")
+            for (ch in pattern) {
+                when (ch) {
+                    '*' -> append(".*")
+                    '?' -> append('.')
+                    else -> append(Regex.escape(ch.toString()))
+                }
+            }
+            append(".*")
+        }
+        return runCatching { Regex(regexStr, setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)).matches(target) }
+            .getOrDefault(target.contains(pattern, ignoreCase = true))
     }
 
     private fun failResult(toolType: String, verb: String, target: String, msg: String, durationMs: Long) =

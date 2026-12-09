@@ -1307,6 +1307,60 @@ html:not([data-theme="dark"]) .ag-err-card{color:#991b1b;background:rgba(239,68,
       return false;
     },
 
+    beginStreamSpeak(language = 'en-IN', onDone) {
+      clearTtsWatchdog();
+      const prevCb = ttsDoneCallback;
+      ttsDoneCallback = typeof onDone === 'function' ? onDone : null;
+      if (prevCb) {
+        try { prevCb({ cancelled: true }); } catch (e) {}
+      }
+      if (hasBridge() && typeof global.AndroidBridge.beginStreamingSpeech === 'function') {
+        if (ttsDoneCallback) {
+          ttsWatchdogTimer = setTimeout(() => {
+            ttsWatchdogTimer = null;
+            const cb = ttsDoneCallback;
+            ttsDoneCallback = null;
+            if (cb) {
+              try { cb({ timeout: true }); } catch (e) {}
+            }
+          }, 45000);
+        }
+        global.AndroidBridge.beginStreamingSpeech(String(language || 'en-IN'));
+        return true;
+      }
+      return false;
+    },
+
+    enqueueSpeakChunk(clause, language = 'en-IN') {
+      const txt = String(clause || '').trim();
+      if (!txt || !hasBridge()) return false;
+      if (typeof global.AndroidBridge.enqueueSpeechChunk === 'function') {
+        if (ttsWatchdogTimer && ttsDoneCallback) {
+          clearTimeout(ttsWatchdogTimer);
+          const cb = ttsDoneCallback;
+          ttsWatchdogTimer = setTimeout(() => {
+            ttsWatchdogTimer = null;
+            if (ttsDoneCallback === cb) ttsDoneCallback = null;
+            try { cb && cb({ timeout: true }); } catch (e) {}
+          }, 30000);
+        }
+        global.AndroidBridge.enqueueSpeechChunk(txt, String(language || 'en-IN'));
+        return true;
+      }
+      return false;
+    },
+
+    endStreamSpeak(language = 'en-IN') {
+      if (hasBridge() && typeof global.AndroidBridge.endStreamingSpeech === 'function') {
+        global.AndroidBridge.endStreamingSpeech(String(language || 'en-IN'));
+        return true;
+      }
+      const cb = ttsDoneCallback;
+      ttsDoneCallback = null;
+      cb && cb({});
+      return false;
+    },
+
     stopSpeak() {
       clearTtsWatchdog();
       const cb = ttsDoneCallback;
@@ -1342,6 +1396,27 @@ html:not([data-theme="dark"]) .ag-err-card{color:#991b1b;background:rgba(239,68,
     setFishSettings(enabled, model, apiKey) {
       if (hasBridge() && typeof global.AndroidBridge.setFishSettings === 'function') {
         global.AndroidBridge.setFishSettings(!!enabled, String(model || 's3-pro-free'), String(apiKey || ''));
+      }
+    },
+
+    setFishVoiceSpeed(speed) {
+      const s = Math.max(0.75, Math.min(2.0, Number(speed) || 1.0));
+      cachedFishConfig.speed = s;
+      if (hasBridge() && typeof global.AndroidBridge.setFishVoiceSpeed === 'function') {
+        global.AndroidBridge.setFishVoiceSpeed(s);
+      }
+    },
+
+    setFishStreamAudio(enabled) {
+      cachedFishConfig.streamAudio = !!enabled;
+      if (hasBridge() && typeof global.AndroidBridge.setFishStreamAudio === 'function') {
+        global.AndroidBridge.setFishStreamAudio(!!enabled);
+      }
+    },
+
+    vibrate(style = 'needs_you') {
+      if (hasBridge() && typeof global.AndroidBridge.vibrateAlert === 'function') {
+        try { global.AndroidBridge.vibrateAlert(String(style || 'needs_you')); } catch (e) {}
       }
     },
 
@@ -3503,8 +3578,88 @@ openProject = function(id) {
     return Array.isArray(arr) ? arr : [];
   }
   function getAgentSecurity() {
-    const def = { approvalMode: 'auto', customRules: '', mcpUrl: '', webAccess: true };
-    return Object.assign(def, LS.get('agentSecurity', {}));
+    const def = {
+      preset: 'full_workspace',
+      approvalMode: 'auto',
+      denyRules: [],
+      allowRules: ['read(*)', 'write(/sdcard/Echoo/*)'],
+      customRules: '',
+      mcpUrl: '',
+      webAccess: true,
+      builtInContext: true,
+      showReplyMetrics: true,
+      vibrateNeedsYou: true,
+      vibrateFinished: false,
+      autoReadReplies: false,
+      voiceLanguage: 'auto'
+    };
+    const saved = LS.get('agentSecurity', {});
+    const merged = Object.assign(def, saved && typeof saved === 'object' ? saved : {});
+    if (!Array.isArray(merged.denyRules)) merged.denyRules = [];
+    if (!Array.isArray(merged.allowRules)) merged.allowRules = [];
+    return merged;
+  }
+
+  function getGlobalContextEntries() {
+    const arr = LS.get('agGlobalContext', null);
+    if (Array.isArray(arr)) return arr;
+    return [
+      {
+        id: 'default_hinglish_dev',
+        title: 'Echoo Workspace Defaults',
+        content: 'Prefer clean, complete, verified edits directly inside /sdcard/Echoo (or active project folder). Show real commands, paths, and clickable output links.',
+        scope: 'first_message',
+        includeInLive: false,
+        enabled: true
+      }
+    ];
+  }
+
+  function getAgentMemoryCfg() {
+    const def = { enabled: true, maxItems: 12, saveHistory: true, items: [] };
+    const saved = LS.get('agMemoryCfg', {});
+    const out = Object.assign(def, saved && typeof saved === 'object' ? saved : {});
+    if (!Array.isArray(out.items)) out.items = [];
+    out.maxItems = Math.max(3, Math.min(40, Number(out.maxItems) || 12));
+    return out;
+  }
+
+  const DEFAULT_SLASH_COMMANDS = [
+    { name: 'fix', description: 'Find root cause and apply complete verified fix', expansion: 'Inspect the relevant files, find the exact root cause, fix it cleanly without placeholders, and verify before replying.\n\nTarget / Issue: $ARGUMENTS', builtIn: true },
+    { name: 'explain', description: 'Explain code or concept in simple Hinglish/English', expansion: 'Explain clearly step by step with concrete examples and real file paths/line numbers.\n\nTopic: $ARGUMENTS', builtIn: true },
+    { name: 'apk', description: 'Check/build Android app cleanly and prepare APK output card', expansion: 'Build or inspect the Android project in the active workspace, fix any compilation issues, and attach output APK via present_file.\n\nDetails: $ARGUMENTS', builtIn: true },
+    { name: 'review', description: 'Audit bugs, edge cases, and security issues', expansion: 'Perform a careful code & security review focusing on runtime crashes, missing edge cases, and Android permissions.\n\nScope: $ARGUMENTS', builtIn: true },
+    { name: 'voice', description: 'Short natural conversational reply formatted for speech', expansion: 'Reply in warm natural spoken Hindi/Hinglish (2-4 short sentences, zero markdown symbols or bullet lists).\n\nPrompt: $ARGUMENTS', builtIn: true }
+  ];
+
+  function getSlashCommands() {
+    const saved = LS.get('agSlashCmds', null);
+    if (Array.isArray(saved) && saved.length) return saved;
+    return DEFAULT_SLASH_COMMANDS.map(c => Object.assign({}, c));
+  }
+
+  function expandSlashPrompt(rawText) {
+    const txt = String(rawText || '').trim();
+    if (!txt.startsWith('/')) return txt;
+    const m = /^\/([A-Za-z0-9_-]+)(?:\s+([\s\S]*))?$/.exec(txt);
+    if (!m) return txt;
+    const cmdName = m[1].toLowerCase();
+    const args = (m[2] || '').trim();
+    const cmd = getSlashCommands().find(c => String(c.name || '').toLowerCase() === cmdName);
+    if (!cmd || !cmd.expansion) return txt;
+    const expanded = String(cmd.expansion).includes('$ARGUMENTS')
+      ? String(cmd.expansion).replace(/\$ARGUMENTS/g, args || '(none)')
+      : (String(cmd.expansion) + (args ? '\n\n' + args : ''));
+    return `${txt}\n\n[Slash Command /${cmd.name} Instructions]\n${expanded}`;
+  }
+
+  function resolveEffectiveVoiceLang() {
+    const sec = getAgentSecurity();
+    const pref = sec.voiceLanguage || 'auto';
+    if (pref && pref !== 'auto') return pref;
+    const cfg = N.getFishConfig ? N.getFishConfig() : {};
+    const v = (cfg.voices || []).find(x => x.id === cfg.voiceId);
+    return (v && /hi/i.test(v.lang || '')) ? 'hi-IN' : 'en-IN';
   }
 
   // Ensure saved model restores cleanly on startup
@@ -4510,6 +4665,7 @@ openProject = function(id) {
 
   function buildEnvSnapshotJson() {
     const sec = getAgentSecurity();
+    const mem = getAgentMemoryCfg();
     const fish = N.getFishConfig ? N.getFishConfig() : {};
     const p = getActiveProject();
     return JSON.stringify({
@@ -4523,28 +4679,55 @@ openProject = function(id) {
       fishVoice: fish.voiceName || '',
       fishModel: fish.model || '',
       fishEnabled: fish.enabled !== false,
+      fishSpeed: fish.speed || 1.0,
+      approvalPreset: sec.preset || 'full_workspace',
       approvalMode: sec.approvalMode || 'auto',
+      denyRuleCount: (sec.denyRules || []).length,
+      memoryEnabled: mem.enabled !== false,
+      memoryCount: (mem.items || []).length,
       mcpUrl: sec.mcpUrl || ''
     });
   }
 
-  function buildSystemPrompt() {
+  function buildSystemPrompt(opts = {}) {
     const p = getActiveProject();
     const sec = getAgentSecurity();
-    const parts = [
-      `Address the user as ${userName()} when natural.`,
-      `Active folder: ${p.name}` + (p.repoUrl ? ` (GitHub repo: ${p.repoUrl}, ${p.files.length} files loaded)` : ' (Default local workspace: /sdcard/Echoo when granted)')
-    ];
-    if (p.files && p.files.length && p.id !== 'default') {
-      parts.push(`Project files: ${p.files.slice(0, 24).map(f => f.name).join(', ')}`);
+    const mem = getAgentMemoryCfg();
+    const isLive = !!opts.isLive;
+    const isFirstTurn = opts.isFirstTurn !== false;
+    const parts = [];
+    if (sec.builtInContext !== false) {
+      parts.push(`Address the user as ${userName()} when natural.`);
+      parts.push(`Active folder: ${p.name}` + (p.repoUrl ? ` (GitHub repo: ${p.repoUrl}, ${p.files.length} files loaded)` : ' (Default local workspace: /sdcard/Echoo when granted)'));
+      if (p.files && p.files.length && p.id !== 'default') {
+        parts.push(`Project files: ${p.files.slice(0, 24).map(f => f.name).join(', ')}`);
+      }
+    }
+    const ctxEntries = getGlobalContextEntries().filter(e => {
+      if (!e || e.enabled === false || !String(e.content || '').trim()) return false;
+      if (isLive && !e.includeInLive) return false;
+      if (e.scope === 'first_message' && !isFirstTurn) return false;
+      return true;
+    });
+    if (ctxEntries.length) {
+      parts.push('Global Context:\n' + ctxEntries.map(e => `- ${e.title || 'Context'}: ${String(e.content).trim()}`).join('\n'));
+    }
+    if (mem.enabled !== false && Array.isArray(mem.items) && mem.items.length) {
+      const slice = mem.items.slice(0, mem.maxItems || 12).map(x => `- ${String(x.text || x).trim()}`).filter(Boolean);
+      if (slice.length) {
+        parts.push('Agent Memory (Persistent User Facts & Preferences):\n' + slice.join('\n'));
+      }
     }
     if (sec.customRules && sec.customRules.trim()) {
       parts.push(`User Custom Agent Rules:\n${sec.customRules.trim()}`);
     }
+    if (Array.isArray(sec.denyRules) && sec.denyRules.length) {
+      parts.push(`Blocked Security Rules (Do NOT invoke): ${sec.denyRules.join(', ')}`);
+    }
     if (sec.mcpUrl && sec.mcpUrl.trim()) {
       parts.push(`Configured MCP Endpoint: ${sec.mcpUrl.trim()}`);
     }
-    return parts.join('\n');
+    return parts.join('\n\n');
   }
 
   window.syncChatPermBanner = function () {
@@ -4751,7 +4934,8 @@ openProject = function(id) {
     });
 
     let footerHtml = '';
-    if (!isStreaming && meta && (meta.totalTokens || meta.durationMs)) {
+    const secMetricsOn = getAgentSecurity().showReplyMetrics !== false;
+    if (secMetricsOn && !isStreaming && meta && (meta.totalTokens || meta.durationMs)) {
       const mInfo = getActiveModelList().find(x => x.id === (meta.modelId || curModel));
       const mName = (mInfo && mInfo.name) || meta.modelId || curModel || '';
       const chips = [];
@@ -4871,7 +5055,8 @@ openProject = function(id) {
   respond = function (t, node) {
     const attachedFiles = lastUploadContents.slice();
     lastUploadContents = [];
-    const promptWithFiles = t + buildAttachedTextContext(attachedFiles);
+    const expandedPrompt = expandSlashPrompt(t);
+    const promptWithFiles = expandedPrompt + buildAttachedTextContext(attachedFiles);
 
     if (computeCfg.mode === 'github') {
       dispatchGitHubWorkflowIfConfigured(t).then(ok => {
@@ -4949,8 +5134,10 @@ openProject = function(id) {
       setGen(false);
       finalizeActiveThought();
       finalMeta = (doneData && !errMsg) ? doneData : finalMeta;
+      const curSec = getAgentSecurity();
 
       if (errMsg) {
+        if (curSec.vibrateNeedsYou !== false) N.vibrate('needs_you');
         steps.push({
           kind: 'error',
           message: errMsg,
@@ -4980,7 +5167,9 @@ openProject = function(id) {
 
       if (outText) {
         mountActions(m, outText);
+        if (!stopped && curSec.vibrateFinished) N.vibrate('done');
         if (P.notif && document.hidden) N.notify('Echoo replied', outText.slice(0, 120));
+        if (!stopped && curSec.autoReadReplies) talk(outText, () => {});
       }
       if (!ghost && cur && (outText || steps.length)) {
         cur.msgs.push({ r: 'assistant', t: outText, steps: JSON.parse(JSON.stringify(steps)), meta: finalMeta });
@@ -4994,18 +5183,20 @@ openProject = function(id) {
 
     const p = getActiveProject();
     const sec = getAgentSecurity();
+    const isFirstTurn = history.length <= 1;
     const handle = N.streamChat({
       sessionId: cur ? String(cur.id) : 'ghost',
       modelId: isByom ? activeModelObj.customConfig.model : curModel,
       requestModelId: (!isByom && activeModelObj && activeModelObj.requestModelId) || '',
       deepThink: deep,
       enableTools: !isByom,
-      systemPrompt: buildSystemPrompt(),
+      systemPrompt: buildSystemPrompt({ isFirstTurn, isLive: false }),
       projectId: p ? p.id : 'default',
       projectName: p ? p.name : 'Default',
       isGitHub: !!(p && p.repoUrl),
       projectFiles: p && p.id !== 'default' ? (p.files || []) : [],
       approvalMode: sec.approvalMode || 'auto',
+      denyRules: sec.denyRules || [],
       contextLimit: (activeModelObj && activeModelObj.contextLimit) || 0,
       envContext: buildEnvSnapshotJson(),
       customApi: isByom ? activeModelObj.customConfig : null,
@@ -5153,14 +5344,15 @@ openProject = function(id) {
   talk = function (text, cb) {
     const clean = stripMdForSpeech(text);
     if (!clean) { cb && cb(); return; }
+    const vLang = resolveEffectiveVoiceLang();
     if (N.isAndroid()) {
-      N.speak(clean, 'en-IN', cb);
+      N.speak(clean, vLang, cb);
       return;
     }
     if (!('speechSynthesis' in window)) { cb && cb(); return; }
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(clean);
-    u.lang = 'en-IN';
+    u.lang = vLang;
     u.onend = () => cb && cb();
     u.onerror = () => cb && cb();
     speechSynthesis.speak(u);
@@ -5348,55 +5540,181 @@ openProject = function(id) {
     });
   };
 
+  let liveStreamHandle = null;
+
+  function popReadySpeechClause(buf) {
+    const s = String(buf || '');
+    const mStrong = /^([\s\S]{6,}?[.!?।\n])(?:\s+|$)/.exec(s);
+    if (mStrong) return { clause: mStrong[1].trim(), rest: s.slice(mStrong[0].length) };
+    const mClause = /^([\s\S]{18,}?[,;:])(?:\s+)/.exec(s);
+    if (mClause) return { clause: mClause[1].trim(), rest: s.slice(mClause[0].length) };
+    if (s.length >= 58) {
+      const cut = s.lastIndexOf(' ', 58);
+      const idx = cut >= 24 ? cut : 58;
+      return { clause: s.slice(0, idx).trim(), rest: s.slice(idx).trimStart() };
+    }
+    return null;
+  }
+
   reply = async function (s) {
     if (!N.isAndroid()) return _origReply(s);
+    if (liveStreamHandle) { try { liveStreamHandle.stop(); } catch (e) {} liveStreamHandle = null; }
     live.busy = true;
     N.cancelVoice();
     $('liveStatus').textContent = 'Thinking…';
     const auth = N.getAuthState();
     const cfg = N.getFishConfig();
     const activeVoice = (cfg.voices || []).find(v => v.id === cfg.voiceId);
-    const isHindiVoice = !!(activeVoice && /hi/i.test(activeVoice.lang || ''));
+    const voiceLang = resolveEffectiveVoiceLang();
+    const isHindiVoice = /^hi/i.test(voiceLang) || !!(activeVoice && /hi/i.test(activeVoice.lang || ''));
     const langHint = isHindiVoice
       ? `Your spoken voice right now is "${cfg.voiceName}" (Hindi). Reply naturally in conversational Hindi or Hinglish matching the user's language, ready to read aloud cleanly without markdown symbols.`
       : `Reply clearly in natural conversational language matching the user's language, ready to read aloud cleanly without markdown symbols.`;
-    let ans = '';
-    if (auth.isLoggedIn) {
-      liveHistory.push({ role: 'user', text: s });
-      if (liveHistory.length > 14) liveHistory = liveHistory.slice(-14);
-      try {
-        ans = await N.askOnce(s, {
-          sessionId: liveSessionId,
-          modelId: curModel,
-          systemPrompt: `You are Echoo in a live real-time Android voice conversation with ${userName()}. ${langHint} Keep replies concise (2-4 sentences).`,
-          messages: liveHistory
+
+    const activeModelObj = getActiveModelList().find(x => x.id === curModel);
+    const isByom = !!(activeModelObj && activeModelObj.isCustomApi);
+
+    if (!auth.isLoggedIn && !isByom) {
+      const ans = 'Please sign in with Google in Settings or the sidebar to talk live with Antigravity AI.';
+      $('liveCaption').textContent = 'Echoo: ' + ans;
+      if (live.speaker) {
+        $('liveStatus').textContent = `Speaking (${cfg.voiceName || 'Voice'})…`;
+        talk(ans, () => {
+          live.busy = false;
+          if (live.on) { $('liveStatus').textContent = 'Your turn'; listen(); }
         });
-        liveHistory.push({ role: 'assistant', text: ans });
-      } catch (e) {
-        ans = 'Sorry, Antigravity had a connection issue: ' + (e.message || 'error');
-      }
-    } else {
-      ans = 'Please sign in with Google in Settings or the sidebar to talk live with Antigravity AI.';
-    }
-    if (!live.on) { live.busy = false; return; }
-    $('liveCaption').textContent = 'Echoo: ' + ans;
-    if (live.speaker) {
-      $('liveStatus').textContent = `Speaking (${cfg.voiceName || 'Voice'})…`;
-      talk(ans, () => {
+      } else {
         live.busy = false;
-        if (live.on) { $('liveStatus').textContent = 'Your turn'; listen(); }
-      });
-    } else {
-      live.busy = false;
-      $('liveStatus').textContent = 'Your turn';
-      listen();
+        $('liveStatus').textContent = 'Your turn';
+        listen();
+      }
+      return;
     }
+
+    const promptExpanded = expandSlashPrompt(s);
+    liveHistory.push({ role: 'user', text: promptExpanded });
+    if (liveHistory.length > 14) liveHistory = liveHistory.slice(-14);
+
+    let fullAns = '';
+    let speechBuf = '';
+    let streamStarted = false;
+    let spokeAnyClause = false;
+
+    const finishLiveTurn = (finalText) => {
+      liveStreamHandle = null;
+      if (!live.on) {
+        live.busy = false;
+        N.stopSpeak();
+        return;
+      }
+      if (finalText) {
+        liveHistory.push({ role: 'assistant', text: finalText });
+      }
+      if (!live.speaker) {
+        live.busy = false;
+        $('liveStatus').textContent = 'Your turn';
+        listen();
+      } else if (!streamStarted || !spokeAnyClause) {
+        if (finalText) {
+          $('liveStatus').textContent = `Speaking (${cfg.voiceName || 'Voice'})…`;
+          talk(finalText, () => {
+            live.busy = false;
+            if (live.on) { $('liveStatus').textContent = 'Your turn'; listen(); }
+          });
+        } else {
+          live.busy = false;
+          $('liveStatus').textContent = 'Your turn';
+          listen();
+        }
+      }
+    };
+
+    if (live.speaker) {
+      streamStarted = N.beginStreamSpeak(voiceLang, () => {
+        live.busy = false;
+        if (live.on) {
+          $('liveStatus').textContent = 'Your turn';
+          listen();
+        }
+      });
+    }
+
+    const extraLiveSys = buildSystemPrompt({ isFirstTurn: liveHistory.length <= 2, isLive: true });
+    const liveSysPrompt = [
+      `You are Echoo in a live real-time Android voice conversation with ${userName()}. ${langHint} Start directly with short punchy natural sentences (2-4 sentences max) so audio starts immediately.`,
+      extraLiveSys
+    ].filter(Boolean).join('\n\n');
+
+    liveStreamHandle = N.streamChat({
+      sessionId: liveSessionId,
+      modelId: isByom ? activeModelObj.customConfig.model : curModel,
+      requestModelId: (!isByom && activeModelObj && activeModelObj.requestModelId) || '',
+      deepThink: false,
+      enableTools: false,
+      systemPrompt: liveSysPrompt,
+      approvalMode: 'read_only',
+      envContext: buildEnvSnapshotJson(),
+      customApi: isByom ? activeModelObj.customConfig : null,
+      messages: liveHistory,
+      onText(chunk) {
+        if (!live.on) return;
+        fullAns += chunk;
+        $('liveCaption').textContent = 'Echoo: ' + fullAns;
+        if (live.speaker && streamStarted) {
+          speechBuf += chunk;
+          let hit = popReadySpeechClause(speechBuf);
+          while (hit) {
+            if (hit.clause) {
+              if (!spokeAnyClause) {
+                spokeAnyClause = true;
+                $('liveStatus').textContent = `Speaking (${cfg.voiceName || 'Voice'})…`;
+              }
+              N.enqueueSpeakChunk(hit.clause, voiceLang);
+            }
+            speechBuf = hit.rest;
+            hit = popReadySpeechClause(speechBuf);
+          }
+        }
+      },
+      onDone() {
+        const cleanFull = fullAns.trim();
+        if (live.speaker && streamStarted) {
+          const tail = speechBuf.trim();
+          if (tail) {
+            if (!spokeAnyClause) {
+              spokeAnyClause = true;
+              $('liveStatus').textContent = `Speaking (${cfg.voiceName || 'Voice'})…`;
+            }
+            N.enqueueSpeakChunk(tail, voiceLang);
+          }
+          if (spokeAnyClause) {
+            N.endStreamSpeak(voiceLang);
+            finishLiveTurn(cleanFull);
+            return;
+          }
+        }
+        finishLiveTurn(cleanFull);
+      },
+      onError(errMsg) {
+        const errReply = fullAns.trim() || ('Sorry, Antigravity had a connection issue: ' + (errMsg || 'error'));
+        $('liveCaption').textContent = 'Echoo: ' + errReply;
+        if (live.speaker && streamStarted && spokeAnyClause) {
+          N.endStreamSpeak(voiceLang);
+          finishLiveTurn(errReply);
+        } else {
+          spokeAnyClause = false;
+          if (streamStarted) N.stopSpeak();
+          finishLiveTurn(errReply);
+        }
+      }
+    });
   };
 
   stopLive = function () {
     if (!N.isAndroid()) return _origStopLive();
     live.on = false;
     live.busy = false;
+    if (liveStreamHandle) { try { liveStreamHandle.stop(); } catch (e) {} liveStreamHandle = null; }
     N.cancelVoice();
     N.stopSpeak();
     $('liveScreen').classList.remove('active');
@@ -5917,35 +6235,344 @@ openProject = function(id) {
     const b = $('subB');
     if (!b) return;
     b.dataset.kind = 'security';
-    $('subT').textContent = 'Agent Security & Rules';
+    $('subT').textContent = 'Security, Presets & Rules';
     const sec = getAgentSecurity();
-    const saveSec = () => LS.set('agentSecurity', sec);
-    b.innerHTML = `
-      <div class="sec">Tool Approval Policy</div>
-      <div class="card" id="secModes">
-        <button type="button" class="row ${sec.approvalMode === 'auto' ? 'sel' : ''}" data-am="auto"><div style="flex:1"><b>Autonomous Workspace Mode</b><div class="muted" style="font-size:12px">Execute read, write, edit, shell, preview automatically</div></div>${svg('ok', 'class="ck"')}</button>
-        <button type="button" class="row ${sec.approvalMode === 'read_only' ? 'sel' : ''}" data-am="read_only"><div style="flex:1"><b>Read-Only Safe Mode</b><div class="muted" style="font-size:12px">Block file edits, writes, and shell execution</div></div>${svg('ok', 'class="ck"')}</button>
-      </div>
-      <div class="sec">Custom System Rules &amp; Memory</div>
-      <div class="card" style="padding:12px">
-        <textarea class="fld" id="secRules" rows="5" placeholder="E.g. Always reply in Hindi/Hinglish, build clean HTML5 single-file apps in /sdcard/Echoo, test changes via shell...">${esc(sec.customRules || '')}</textarea>
-        <button type="button" class="bigbtn" id="secSaveBtn" style="margin-top:10px">Save Agent Policy</button>
-      </div>`;
-    b.querySelectorAll('[data-am]').forEach(btn => {
-      btn.onclick = () => {
-        b.querySelectorAll('[data-am]').forEach(x => x.classList.remove('sel'));
-        btn.classList.add('sel');
-        sec.approvalMode = btn.dataset.am;
+    const saveSec = () => { LS.set('agentSecurity', sec); if (typeof renderAgent === 'function') renderAgent(); };
+    const presets = [
+      { id: 'default', title: 'Default (Ask Sensitive)', desc: 'Read files freely; write inside project & avoid risky shell', approvalMode: 'auto', deny: ['shell(rm -rf*)', 'shell(mkfs*)'] },
+      { id: 'full_workspace', title: 'Full Workspace (/sdcard/Echoo)', desc: 'Full file edits, previews, APKs & normal bash commands', approvalMode: 'auto', deny: [] },
+      { id: 'turbo', title: 'Turbo Autonomous', desc: 'Zero confirmation friction for tools, bash, edits & web', approvalMode: 'auto', deny: [] },
+      { id: 'read_only', title: 'Read-Only Safe Mode', desc: 'Block all file writes, edits, settings changes & bash commands', approvalMode: 'read_only', deny: [] }
+    ];
+
+    const paintSec = () => {
+      const rules = sec.denyRules || [];
+      b.innerHTML = `
+        <div class="sec">AntiGem Execution Presets</div>
+        <div class="card" id="secModes">
+          ${presets.map(pr => `<button type="button" class="row ${sec.preset === pr.id ? 'sel' : ''}" data-preset="${pr.id}">
+            <div style="flex:1"><b>${esc(pr.title)}</b><div class="muted" style="font-size:12px">${esc(pr.desc)}</div></div>
+            ${svg('ok', 'class="ck"')}
+          </button>`).join('')}
+        </div>
+
+        <div class="sec">Blocked Tool Rules (Deny Patterns)</div>
+        <div class="card" style="padding:12px">
+          <div style="display:flex;gap:6px;margin-bottom:8px">
+            <input class="fld" id="secRuleIn" placeholder="e.g. shell(git push*) or write(*.apk)" style="flex:1;margin:0;height:38px">
+            <button type="button" class="pill" id="secRuleAdd">Add Deny</button>
+          </div>
+          ${rules.length
+            ? `<div style="display:flex;flex-wrap:wrap;gap:6px">${rules.map((r, i) => `<button type="button" class="pill" data-del-rule="${i}" style="color:#e5484d">${esc(r)} ×</button>`).join('')}</div>`
+            : '<div class="muted" style="font-size:12px">No custom deny rules. Format: action(pattern) like shell(rm *) or write(*.env).</div>'}
+        </div>
+
+        <div class="sec">Custom System Prompt</div>
+        <div class="card" style="padding:12px">
+          <textarea class="fld" id="secRules" rows="5" placeholder="E.g. Always reply in Hindi/Hinglish, build clean HTML5 apps in /sdcard/Echoo, test changes before answering...">${esc(sec.customRules || '')}</textarea>
+          <button type="button" class="bigbtn" id="secSaveBtn" style="margin-top:10px">Save Security &amp; Rules</button>
+        </div>`;
+
+      b.querySelectorAll('[data-preset]').forEach(btn => {
+        btn.onclick = () => {
+          const picked = presets.find(x => x.id === btn.dataset.preset);
+          if (!picked) return;
+          sec.preset = picked.id;
+          sec.approvalMode = picked.approvalMode;
+          if (picked.id === 'default' && (!sec.denyRules || !sec.denyRules.length)) sec.denyRules = picked.deny.slice();
+          else if (picked.id === 'turbo') sec.denyRules = [];
+          saveSec();
+          toast('Preset: ' + picked.title);
+          paintSec();
+        };
+      });
+      $('secRuleAdd').onclick = () => {
+        const val = ($('secRuleIn')?.value || '').trim();
+        if (!val) return;
+        sec.denyRules = sec.denyRules || [];
+        if (!sec.denyRules.includes(val)) sec.denyRules.push(val);
         saveSec();
-        toast('Policy: ' + sec.approvalMode);
+        paintSec();
       };
-    });
-    $('secSaveBtn').onclick = () => {
-      sec.customRules = $('secRules').value;
-      saveSec();
-      toast('Saved Agent Security & Rules');
-      closePage();
+      b.querySelectorAll('[data-del-rule]').forEach(btn => {
+        btn.onclick = () => {
+          sec.denyRules.splice(+btn.dataset.delRule, 1);
+          saveSec();
+          paintSec();
+        };
+      });
+      $('secSaveBtn').onclick = () => {
+        sec.customRules = $('secRules').value;
+        saveSec();
+        toast('Saved Security, Presets & Rules');
+        closePage();
+      };
     };
+    paintSec();
+    openPage($('pgSub'));
+  };
+
+  window.openGlobalContextPage = function () {
+    const b = $('subB');
+    if (!b) return;
+    b.dataset.kind = 'globalctx';
+    $('subT').textContent = 'Global Context';
+    const paint = () => {
+      const sec = getAgentSecurity();
+      const entries = getGlobalContextEntries();
+      b.innerHTML = `
+        <div class="card">
+          <button type="button" class="row" id="gcBuiltIn">
+            <div style="flex:1"><b>Built-in Android Workspace Context</b><div class="muted" style="font-size:12px">Auto-inform Agent of /sdcard/Echoo, permissions &amp; CLI tools</div></div>
+            <span class="sw ${sec.builtInContext !== false ? 'on' : ''}"></span>
+          </button>
+        </div>
+        <div class="sec">Your Global Context Entries (${entries.length})</div>
+        ${entries.length ? `<div class="card" style="padding:0">${entries.map((e, i) => `
+          <div class="row" style="gap:8px;align-items:flex-start">
+            <div style="flex:1;min-width:0">
+              <b>${esc(e.title || 'Context Entry')}</b>
+              <div class="muted" style="font-size:12px;margin-top:2px;white-space:pre-wrap">${esc(e.content || '')}</div>
+              <div class="muted" style="font-size:11px;margin-top:4px">${e.scope === 'every_message' ? 'Every message' : 'First message'} · ${e.includeInLive ? 'Live Voice ON' : 'Chat only'}</div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:4px;align-items:flex-end">
+              <button type="button" class="pill" data-gc-tog="${i}">${e.enabled === false ? 'Off' : 'On'}</button>
+              <button type="button" class="pill" data-gc-del="${i}" style="color:#e5484d">Delete</button>
+            </div>
+          </div>`).join('')}</div>` : '<div class="hint">Add persistent context snippets automatically sent with chats or Live Conversation.</div>'}
+        <div class="sec">Add Context Entry</div>
+        <div class="card" style="padding:12px">
+          <input class="fld" id="gcTitle" placeholder="Title (e.g. Coding Style / Language)">
+          <textarea class="fld" id="gcBody" rows="3" placeholder="Instructions sent automatically with your prompts…"></textarea>
+          <div style="display:flex;gap:8px;align-items:center;margin:8px 0">
+            <select class="fld" id="gcScope" style="flex:1;margin:0">
+              <option value="first_message">Send on First Message of Chat</option>
+              <option value="every_message">Send with Every Message</option>
+            </select>
+            <label style="display:flex;align-items:center;gap:5px;font-size:12px;white-space:nowrap"><input type="checkbox" id="gcLive" checked> Live Voice</label>
+          </div>
+          <button type="button" class="bigbtn" id="gcAddBtn" style="margin:4px 0 0">Add Global Context</button>
+        </div>`;
+
+      $('gcBuiltIn').onclick = () => {
+        sec.builtInContext = (sec.builtInContext === false);
+        LS.set('agentSecurity', sec);
+        paint();
+        if (typeof renderAgent === 'function') renderAgent();
+      };
+      b.querySelectorAll('[data-gc-tog]').forEach(btn => {
+        btn.onclick = () => {
+          const idx = +btn.dataset.gcTog;
+          entries[idx].enabled = (entries[idx].enabled === false);
+          LS.set('agGlobalContext', entries);
+          paint();
+        };
+      });
+      b.querySelectorAll('[data-gc-del]').forEach(btn => {
+        btn.onclick = () => {
+          entries.splice(+btn.dataset.gcDel, 1);
+          LS.set('agGlobalContext', entries);
+          paint();
+          if (typeof renderAgent === 'function') renderAgent();
+        };
+      });
+      $('gcAddBtn').onclick = () => {
+        const title = ($('gcTitle')?.value || '').trim();
+        const content = ($('gcBody')?.value || '').trim();
+        if (!content) return toast('Enter context text');
+        entries.push({
+          id: 'gc_' + Date.now(),
+          title: title || 'Custom Rule',
+          content,
+          scope: $('gcScope')?.value || 'first_message',
+          includeInLive: !!$('gcLive')?.checked,
+          enabled: true
+        });
+        LS.set('agGlobalContext', entries);
+        toast('Global context added');
+        paint();
+        if (typeof renderAgent === 'function') renderAgent();
+      };
+    };
+    paint();
+    openPage($('pgSub'));
+  };
+
+  window.openAgentMemoryPage = function () {
+    const b = $('subB');
+    if (!b) return;
+    b.dataset.kind = 'memory';
+    $('subT').textContent = 'Agent Memory';
+    const paint = () => {
+      const mem = getAgentMemoryCfg();
+      const saveMem = () => { LS.set('agMemoryCfg', mem); if (typeof renderAgent === 'function') renderAgent(); };
+      b.innerHTML = `
+        <div class="card">
+          <button type="button" class="row" id="memEnable">
+            <div style="flex:1"><b>Enable Persistent Agent Memory</b><div class="muted" style="font-size:12px">Inject saved facts &amp; user preferences into every session</div></div>
+            <span class="sw ${mem.enabled !== false ? 'on' : ''}"></span>
+          </button>
+          <button type="button" class="row" id="memSyncFile">
+            <div style="flex:1"><b>Sync MEMORY.md to Workspace</b><div class="muted" style="font-size:12px">Write saved memories to .echoo/MEMORY.md on disk</div></div>
+            <small>Sync</small>
+          </button>
+        </div>
+        <div class="sec">Max Memory Facts (${mem.maxItems})</div>
+        <div class="card" style="padding:10px;display:flex;gap:6px">
+          ${[6, 12, 24, 40].map(n => `<button type="button" class="pill ${mem.maxItems === n ? 'on' : ''}" data-mem-lim="${n}">${n} items</button>`).join('')}
+        </div>
+        <div class="sec">Saved Memories (${mem.items.length})</div>
+        ${mem.items.length ? `<div class="card" style="padding:0">${mem.items.map((it, i) => `
+          <div class="row" style="gap:8px">
+            <div style="flex:1;font-size:13px">${esc(it.text || it)}</div>
+            <button type="button" class="pill" data-mem-del="${i}" style="color:#e5484d">Remove</button>
+          </div>`).join('')}</div>` : '<div class="hint">No memory facts saved yet. Add preferences like coding stack, preferred Hindi voice, or repo conventions.</div>'}
+        <div class="sec">Add Memory Fact</div>
+        <div class="card" style="padding:12px">
+          <textarea class="fld" id="memIn" rows="2" placeholder="E.g. Always build Android projects targeting com.echoo.app with pnpm/Gradle…"></textarea>
+          <button type="button" class="bigbtn" id="memAddBtn" style="margin-top:8px">Save to Memory</button>
+        </div>`;
+
+      $('memEnable').onclick = () => { mem.enabled = (mem.enabled === false); saveMem(); paint(); };
+      $('memSyncFile').onclick = () => {
+        const md = '# Echoo Agent Memory\n\n' + (mem.items.length ? mem.items.map(x => '- ' + (x.text || x)).join('\n') : '(empty)') + '\n';
+        const res = N.writeFile('.echoo/MEMORY.md', md);
+        toast(res.ok ? 'Saved .echoo/MEMORY.md' : (res.message || 'Write failed'));
+      };
+      b.querySelectorAll('[data-mem-lim]').forEach(btn => {
+        btn.onclick = () => { mem.maxItems = +btn.dataset.memLim; saveMem(); paint(); };
+      });
+      b.querySelectorAll('[data-mem-del]').forEach(btn => {
+        btn.onclick = () => { mem.items.splice(+btn.dataset.memDel, 1); saveMem(); paint(); };
+      });
+      $('memAddBtn').onclick = () => {
+        const txt = ($('memIn')?.value || '').trim();
+        if (!txt) return toast('Enter a memory fact');
+        mem.items.unshift({ id: 'm_' + Date.now(), text: txt, ts: Date.now() });
+        saveMem();
+        toast('Memory saved');
+        paint();
+      };
+    };
+    paint();
+    openPage($('pgSub'));
+  };
+
+  window.openSlashCommandsPage = function () {
+    const b = $('subB');
+    if (!b) return;
+    b.dataset.kind = 'slashcmds';
+    $('subT').textContent = 'Custom Slash Commands';
+    const paint = () => {
+      const list = getSlashCommands();
+      const saveList = () => { LS.set('agSlashCmds', list); if (typeof renderAgent === 'function') renderAgent(); };
+      b.innerHTML = `
+        <div class="hint" style="margin-top:0">Type <b>/command arguments</b> in chat or Live Voice. <code>$ARGUMENTS</code> expands automatically before sending to Antigravity.</div>
+        <div style="display:flex;gap:8px;margin:8px 0 12px">
+          <button type="button" class="pill" id="scRestore">Restore Defaults</button>
+        </div>
+        <div class="card" style="padding:0">
+          ${list.map((c, i) => `<div class="row" style="gap:8px;align-items:flex-start">
+            <div style="flex:1;min-width:0">
+              <b>/${esc(c.name)}</b> ${c.builtIn ? '<span class="mbadge">Built-in</span>' : ''}
+              <div class="muted" style="font-size:12px">${esc(c.description || '')}</div>
+              <div class="muted" style="font-size:11px;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.expansion || '')}</div>
+            </div>
+            <button type="button" class="pill" data-sc-use="${i}">Use</button>
+            <button type="button" class="pill" data-sc-del="${i}" style="color:#e5484d">Delete</button>
+          </div>`).join('')}
+        </div>
+        <div class="sec">Add Custom /Command</div>
+        <div class="card" style="padding:12px">
+          <input class="fld" id="scName" placeholder="Command name (without /, e.g. ui)">
+          <input class="fld" id="scDesc" placeholder="Short description">
+          <textarea class="fld" id="scExp" rows="3" placeholder="Prompt template using $ARGUMENTS…"></textarea>
+          <button type="button" class="bigbtn" id="scAdd" style="margin-top:8px">Save Slash Command</button>
+        </div>`;
+
+      $('scRestore').onclick = () => {
+        LS.set('agSlashCmds', DEFAULT_SLASH_COMMANDS.map(c => Object.assign({}, c)));
+        toast('Restored built-in commands');
+        paint();
+      };
+      b.querySelectorAll('[data-sc-use]').forEach(btn => {
+        btn.onclick = () => {
+          const c = list[+btn.dataset.scUse];
+          if (!c) return;
+          closeAllPagesTo(0);
+          $('prompt').value = '/' + c.name + ' ';
+          autoGrow();
+          $('prompt').focus();
+        };
+      });
+      b.querySelectorAll('[data-sc-del]').forEach(btn => {
+        btn.onclick = () => {
+          list.splice(+btn.dataset.scDel, 1);
+          saveList();
+          paint();
+        };
+      });
+      $('scAdd').onclick = () => {
+        const name = ($('scName')?.value || '').trim().replace(/^\/+/, '').replace(/\s+/g, '-').toLowerCase();
+        const desc = ($('scDesc')?.value || '').trim();
+        const exp = ($('scExp')?.value || '').trim();
+        if (!name || !exp) return toast('Enter command name and prompt template');
+        const idx = list.findIndex(x => String(x.name || '').toLowerCase() === name);
+        const item = { name, description: desc || 'Custom prompt command', expansion: exp, builtIn: false };
+        if (idx >= 0) list[idx] = item;
+        else list.unshift(item);
+        saveList();
+        toast('Saved /' + name);
+        paint();
+      };
+    };
+    paint();
+    openPage($('pgSub'));
+  };
+
+  window.openChatAlertsPage = function () {
+    const b = $('subB');
+    if (!b) return;
+    b.dataset.kind = 'chatalerts';
+    $('subT').textContent = 'Chat Alerts, Haptics & Stats';
+    const sec = getAgentSecurity();
+    const saveSec = () => { LS.set('agentSecurity', sec); if (typeof renderAgent === 'function') renderAgent(); };
+    const paint = () => {
+      b.innerHTML = `
+        <div class="sec">AntiGem Haptics &amp; Alerts</div>
+        <div class="card">
+          <button type="button" class="row" id="caVibNeed">
+            <div style="flex:1"><b>Vibrate When Agent Needs You</b><div class="muted" style="font-size:12px">Two short buzzes when approval, verification or error occurs</div></div>
+            <span class="sw ${sec.vibrateNeedsYou !== false ? 'on' : ''}"></span>
+          </button>
+          <button type="button" class="row" id="caVibDone">
+            <div style="flex:1"><b>Vibrate When Reply Finishes</b><div class="muted" style="font-size:12px">Subtle pulse when streaming completes</div></div>
+            <span class="sw ${sec.vibrateFinished ? 'on' : ''}"></span>
+          </button>
+          <button type="button" class="row" id="caTestBuzz">
+            <div style="flex:1"><b>Test Vibration Buzz</b><div class="muted" style="font-size:12px">Feel the "Needs you" double haptic alert</div></div>
+            <small>Buzz</small>
+          </button>
+        </div>
+        <div class="sec">Reply Display &amp; Auto-Audio</div>
+        <div class="card">
+          <button type="button" class="row" id="caMetrics">
+            <div style="flex:1"><b>Show Message Stats Pill</b><div class="muted" style="font-size:12px">Display tokens, context % and duration under replies</div></div>
+            <span class="sw ${sec.showReplyMetrics !== false ? 'on' : ''}"></span>
+          </button>
+          <button type="button" class="row" id="caAutoRead">
+            <div style="flex:1"><b>Auto-Read Aloud AI Replies</b><div class="muted" style="font-size:12px">Stream voice immediately when answers finish in chat</div></div>
+            <span class="sw ${sec.autoReadReplies ? 'on' : ''}"></span>
+          </button>
+        </div>`;
+
+      $('caVibNeed').onclick = () => { sec.vibrateNeedsYou = (sec.vibrateNeedsYou === false); saveSec(); paint(); };
+      $('caVibDone').onclick = () => { sec.vibrateFinished = !sec.vibrateFinished; saveSec(); paint(); };
+      $('caTestBuzz').onclick = () => { N.vibrate('needs_you'); toast('Haptic buzz triggered'); };
+      $('caMetrics').onclick = () => { sec.showReplyMetrics = (sec.showReplyMetrics === false); saveSec(); paint(); };
+      $('caAutoRead').onclick = () => { sec.autoReadReplies = !sec.autoReadReplies; saveSec(); paint(); };
+    };
+    paint();
     openPage($('pgSub'));
   };
 
@@ -6070,8 +6697,13 @@ openProject = function(id) {
     const r = tasks.find(t => t.status === 'running'), w = tasks.find(t => t.status === 'waiting');
     const sub = r ? `Running "${r.title}"` : (w ? `Waiting on "${w.title}"` : 'Idle · Ready');
     const st = N.getPermissions();
+    const sec = getAgentSecurity();
     const cps = N.isAndroid() ? (N.getCheckpoints() || []).length : 0;
     const byomCount = getCustomApiModels().length;
+    const gcCount = getGlobalContextEntries().filter(x => x && x.enabled !== false).length;
+    const memCfg = getAgentMemoryCfg();
+    const slashCount = getSlashCommands().length;
+    const fishCfg = N.getFishConfig ? N.getFishConfig() : {};
     const tile = (g, ic, name, desc, sub2) => `<button class="tile" data-go="${g}"><svg viewBox="0 0 24 24">${ic}</svg><div><b>${name}</b><small>${desc}</small></div><span class="sub">${sub2 || ''}</span></button>`;
     $('agentBody').innerHTML = `
       <div class="sec">Workspace &amp; AntiGem Environment</div>
@@ -6079,9 +6711,17 @@ openProject = function(id) {
       ${tile('terminal', '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3M13 15h4"/>', 'Terminal', 'Android shell inside Echoo workspace', '')}
       ${tile('checkpoints', '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>', 'File Checkpoints', 'Auto backups & rollback before AI edits', cps || '')}
       ${tile('tools', '<path d="M14.5 6.5a4 4 0 0 0 5 5L11 20l-3-3 8.5-8.5a4 4 0 0 0-1-5z"/>', 'CLI Tools & Capabilities', 'Real device tool probe & built-in tools', '')}
+
+      <div class="sec">AntiGem Features &amp; Agent Settings</div>
+      ${tile('globalctx', '<circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 6 0c0 2-3 2-3 4M12 17h.01"/>', 'Global Context', 'Built-in Android context & persistent prompt entries', gcCount || '')}
+      ${tile('memory', '<path d="M12 2a4 4 0 0 1 4 4v1a3 3 0 0 1 2 5 3 3 0 0 1-1 5v1a4 4 0 0 1-8 0v-1a3 3 0 0 1-1-5 3 3 0 0 1 2-5V6a4 4 0 0 1 4-4Z"/>', 'Agent Memory', 'Persistent facts & MEMORY.md workspace sync', memCfg.enabled !== false ? (memCfg.items.length || 'On') : 'Off')}
+      ${tile('slashcmds', '<path d="M7 20 17 4M4 9h4M16 15h4"/>', 'Custom Slash Commands', '/fix, /explain, /apk, /voice & $ARGUMENTS macros', slashCount || '')}
+      ${tile('chatalerts', '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/>', 'Chat Alerts, Haptics & Stats', 'Vibrate on needs-you, stats pill & auto-read aloud', sec.vibrateNeedsYou !== false ? 'Buzz On' : 'Off')}
+      ${tile('voice', '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/>', 'Instant Voice & Call Speed', 'Streaming first-word PCM audio, speed & language', (fishCfg.speed || 1) + 'x')}
+
       <div class="sec">Antigravity Controls &amp; Extensions</div>
       ${tile('perms', '<path d="M12 3 5 6v6c0 4 3 7 7 9 4-2 7-5 7-9V6z"/>', 'Permissions Checklist', 'All-Files Storage, APK Install, Mic, Notif', (st.storage && st.installApk) ? 'Ready' : 'Action')}
-      ${tile('security', '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>', 'Agent Security & Rules', 'Approval policy & custom system prompt', getAgentSecurity().approvalMode === 'read_only' ? 'Safe' : 'Auto')}
+      ${tile('security', '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>', 'Security, Presets & Rules', 'Default, Full Workspace, Turbo & deny rules', sec.preset || (sec.approvalMode === 'read_only' ? 'Safe' : 'Auto'))}
       ${tile('byom', '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4"/>', 'Custom API Models (BYOM)', 'Add OpenAI / Groq / OpenRouter keys', byomCount || '')}
       ${tile('mcp', '<circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13 13 0 0 1 0 18"/>', 'MCP & Localhost Preview', 'Test local server URLs & MCP links', '')}
       ${tile('diag', '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>', 'Diagnostics & Account', 'Antigravity 2.39.0 health & quotas', '')}
@@ -6099,6 +6739,11 @@ openProject = function(id) {
       workspace: () => { window.renderWorkspaceExplorer(''); openPage($('pgSub')); },
       checkpoints: window.openCheckpointsManager,
       security: window.openAgentSecurityPage,
+      globalctx: window.openGlobalContextPage,
+      memory: window.openAgentMemoryPage,
+      slashcmds: window.openSlashCommandsPage,
+      chatalerts: window.openChatAlertsPage,
+      voice: () => openSub('voice'),
       byom: window.openCustomApiManager,
       mcp: window.openMcpAndWebPage,
       diag: window.openAgentDiagnostics,
@@ -6295,12 +6940,15 @@ openProject = function(id) {
           ? searchList
           : (curCat === 'All' ? (cfg.voices || []) : (cfg.voices || []).filter(v => v.category === curCat));
 
+        const secVoice = getAgentSecurity();
+        const curSpeed = Number(cfg.speed || 1.0);
+        const curLang = secVoice.voiceLanguage || 'auto';
         b.innerHTML = `
           <div class="ag-card">
             <div class="ag-row">
               <div class="ag-meta">
                 <b>${esc(cfg.voiceName || 'Oggy (Hindi)')}</b>
-                <small>${esc(cfg.lastStatusNote || 'Free Engine Active (s3-pro-free)')}</small>
+                <small>${esc(cfg.lastStatusNote || 'Live Streaming PCM Ready (s3-pro-free)')}</small>
               </div>
               <span class="ag-pill">\$0.00 Free</span>
             </div>
@@ -6313,11 +6961,33 @@ openProject = function(id) {
               <div style="flex:1">Use Fish.audio Cloud Voices<div class="muted" style="font-size:12px">Applies to Play button &amp; Live Conversation</div></div>
               <span class="sw ${cfg.enabled ? 'on' : ''}"></span>
             </button>
+            <button class="row" id="fvStream">
+              ${svg('bulb')}
+              <div style="flex:1">Instant First-Word Streaming (PCM)<div class="muted" style="font-size:12px">Start speaking immediately as audio bytes generate</div></div>
+              <span class="sw ${cfg.streamAudio !== false ? 'on' : ''}"></span>
+            </button>
             <button class="row" id="fvStatus">
               ${svg('bulb')}
               <div style="flex:1">Check Credits &amp; Free Engine<div class="muted" style="font-size:12px">Verify s3-pro-free &amp; s2.1-pro-free health</div></div>
               <small>Check</small>
             </button>
+          </div>
+
+          <div class="sec">Voice Speed &amp; Call Language</div>
+          <div class="card" style="padding:12px">
+            <div class="muted" style="font-size:11.5px;margin-bottom:6px">Speech Speed</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
+              ${[0.75, 1.0, 1.25, 1.5, 1.75].map(sp => `<button type="button" class="pill ${Math.abs(curSpeed - sp) < 0.05 ? 'on' : ''}" data-fv-spd="${sp}">${sp}x</button>`).join('')}
+            </div>
+            <div class="muted" style="font-size:11.5px;margin-bottom:6px">Preferred Call / Speech Language</div>
+            <select class="fld" id="fvPrefLang" style="margin:0">
+              <option value="auto" ${curLang === 'auto' ? 'selected' : ''}>Auto (Match active voice)</option>
+              <option value="hi-IN" ${curLang === 'hi-IN' ? 'selected' : ''}>हिन्दी (Hindi · hi-IN)</option>
+              <option value="en-IN" ${curLang === 'en-IN' ? 'selected' : ''}>English (India · en-IN)</option>
+              <option value="en-US" ${curLang === 'en-US' ? 'selected' : ''}>English (US · en-US)</option>
+              <option value="pa-IN" ${curLang === 'pa-IN' ? 'selected' : ''}>ਪੰਜਾਬੀ (Punjabi · pa-IN)</option>
+              <option value="bn-IN" ${curLang === 'bn-IN' ? 'selected' : ''}>বাংলা (Bengali · bn-IN)</option>
+            </select>
           </div>
 
           <div class="sec">Free TTS Model (Auto-fallback enabled)</div>
@@ -6365,13 +7035,30 @@ openProject = function(id) {
             <input class="fld" id="fvKeyIn" value="${esc(cfg.apiKey || '')}" placeholder="sk-fish-..." autocomplete="off" style="margin-bottom:8px">
             <button class="bigbtn ghost" id="fvSaveKey" style="margin:0">Save API Key</button>
           </div>
-          <p class="hint">Echoo locks TTS to <b>s3-pro-free</b> &amp; <b>s2.1-pro-free</b> with MP3 caching and automatic Android offline fallback so your balance stays safe.</p>
+          <p class="hint">Echoo locks TTS to <b>s3-pro-free</b> &amp; <b>s2.1-pro-free</b> with real-time 24kHz PCM streaming and Android offline fallback so your balance stays safe.</p>
         `;
 
         $('fvEnable').onclick = () => {
           N.setFishSettings(!cfg.enabled, cfg.model, '');
           paintVoicePage();
           toast(!cfg.enabled ? 'Fish.audio cloud voices enabled' : 'Using Android offline TTS');
+        };
+        $('fvStream').onclick = () => {
+          const next = !(cfg.streamAudio !== false);
+          N.setFishStreamAudio(next);
+          paintVoicePage();
+          toast(next ? 'Instant PCM streaming enabled' : 'Switched to standard buffered audio');
+        };
+        b.querySelectorAll('[data-fv-spd]').forEach(btn => btn.onclick = () => {
+          N.setFishVoiceSpeed(+btn.dataset.fvSpd);
+          paintVoicePage();
+          if (typeof renderAgent === 'function') renderAgent();
+          toast('Voice speed: ' + btn.dataset.fvSpd + 'x');
+        });
+        $('fvPrefLang').onchange = e => {
+          secVoice.voiceLanguage = e.target.value || 'auto';
+          LS.set('agentSecurity', secVoice);
+          toast('Voice language: ' + secVoice.voiceLanguage);
         };
         $('fvStatus').onclick = async () => {
           toast('Checking Fish.audio free models & wallet…');
@@ -6387,9 +7074,9 @@ openProject = function(id) {
           const curV = (cfg.voices || []).find(x => x.id === cfg.voiceId);
           const hi = curV && /hi/i.test(curV.lang || '');
           const sample = hi
-            ? `Namaste ${userName()}! Main ${cfg.voiceName} ki awaaz mein bol raha hoon, Echoo bilkul free model par chal raha hai.`
-            : `Hello ${userName()}! This is ${cfg.voiceName} speaking cleanly on Fish Audio free tier.`;
-          toast('Synthesizing sample…');
+            ? `Namaste ${userName()}! Main ${cfg.voiceName} ki awaaz mein turant bol raha hoon, Echoo streaming par chal raha hai.`
+            : `Hello ${userName()}! This is ${cfg.voiceName} streaming live on Fish Audio free tier.`;
+          toast('Streaming voice sample…');
           talk(sample, () => {});
         };
         if ($('fvBackCurated')) $('fvBackCurated').onclick = () => { searchList = null; paintVoicePage(); };

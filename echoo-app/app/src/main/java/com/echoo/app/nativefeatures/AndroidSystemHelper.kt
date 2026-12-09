@@ -12,6 +12,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Base64
@@ -489,6 +492,31 @@ object AndroidSystemHelper {
             .put("publicEchooPath", getPublicEchooDir().absolutePath)
             .put("usingPublicFolder", storage && ws.absolutePath == getPublicEchooDir().absolutePath)
             .toString()
+    }
+
+    fun vibrateAlert(context: Context, style: String = "needs_you") {
+        runCatching {
+            val timings = if (style == "done") {
+                longArrayOf(0L, 45L)
+            } else {
+                // Two short buzzes like AntiGem 2.0.8 "needs you" haptic alert
+                longArrayOf(0L, 65L, 70L, 65L)
+            }
+            val vib: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+            if (vib != null && vib.hasVibrator()) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vib.vibrate(VibrationEffect.createWaveform(timings, -1))
+                } else {
+                    @Suppress("DEPRECATION")
+                    vib.vibrate(timings, -1)
+                }
+            }
+        }
     }
 
     private fun folderSize(file: File?): Long {

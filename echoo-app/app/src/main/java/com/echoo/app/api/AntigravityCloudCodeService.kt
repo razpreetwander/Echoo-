@@ -1209,59 +1209,58 @@ class AntigravityCloudCodeService(
         }
 
         val mergedMap = LinkedHashMap<String, ModelDetailDto>()
-        // 1. Add sorted agent models first
-        for (id in sortedIds) {
-            val d = parsed.models[id] ?: continue
-            if (isDetailEligible(id, d)) mergedMap[id] = d
-        }
-        // 2. Append any eligible models present in `models` map (e.g. grouped/thinking variants or newly unlocked models)
-        for ((id, d) in parsed.models) {
-            if (id !in mergedMap && isDetailEligible(id, d)) {
-                mergedMap[id] = d
+        // Match AntiGem AgyModelService exact filtering:
+        // When agent_model_sorts / battle_mode_model_sorts specifies sortedIds, ONLY expose those official models.
+        if (sortedIds.isNotEmpty()) {
+            for (id in sortedIds) {
+                val d = parsed.models[id] ?: continue
+                if (isDetailEligible(id, d)) {
+                    val cfg = aiCodeCfg.modelsById[id.lowercase()]
+                    mergedMap[id] = if (cfg != null) {
+                        d.copy(
+                            description = d.description ?: cfg.description.ifBlank { null },
+                            maxTokens = d.maxTokens ?: cfg.maxTokens.takeIf { it > 0 }
+                        )
+                    } else d
+                }
             }
         }
-        // 3. Merge/synthesize entries from AICode v1alpha:fetchConfig (e.g. Gemini 4 Hydrogen / Carbon)
-        for (cfgId in aiCodeCfg.orderedIds) {
-            val cfg = aiCodeCfg.modelsById[cfgId] ?: continue
-            if (!cfg.isAgentSurface && mergedMap.isNotEmpty()) continue
-            val levels = cfg.thinkingLevels
-            if (levels.size > 1) {
-                val stem = cfg.baseModelId.ifBlank { stripThinkingSuffix(cfgId) }
-                for (lvl in levels) {
-                    val varId = "$stem-$lvl"
-                    if (varId in mergedMap) {
-                        val existing = mergedMap[varId]!!
-                        mergedMap[varId] = existing.copy(
-                            displayName = existing.displayName?.takeIf { it.isNotBlank() }
-                                ?: "${cfg.displayName.ifBlank { formatModelName(stem) }} (${prettyTierLabel(lvl)})",
-                            description = existing.description ?: cfg.description.ifBlank { null },
-                            maxTokens = existing.maxTokens ?: cfg.maxTokens.takeIf { it > 0 },
-                            supportsThinking = true
-                        )
-                    } else if (parsed.models[varId]?.let { isDetailEligible(varId, it) } == true) {
-                        mergedMap[varId] = parsed.models[varId]!!
-                    } else if (cfgId == stem || varId == cfgId || !parsed.models.containsKey(stem)) {
-                        // Expose clean tier variant routed via base requestModelId if upstream uses base + thinkingLevel
-                        val reqTarget = if (parsed.models.containsKey(cfgId)) cfgId else stem
+        // Fallback when sorts list is empty (older hub or edge response): use eligible entries in parsed.models.
+        if (mergedMap.isEmpty()) {
+            for ((id, d) in parsed.models) {
+                if (isDetailEligible(id, d)) {
+                    mergedMap[id] = d
+                }
+            }
+        }
+        // Final fallback ONLY when v1internal:fetchAvailableModels yielded zero eligible models.
+        if (mergedMap.isEmpty()) {
+            for (cfgId in aiCodeCfg.orderedIds) {
+                val cfg = aiCodeCfg.modelsById[cfgId] ?: continue
+                if (!cfg.isAgentSurface) continue
+                val levels = cfg.thinkingLevels
+                if (levels.size > 1) {
+                    val stem = cfg.baseModelId.ifBlank { stripThinkingSuffix(cfgId) }
+                    for (lvl in levels) {
+                        val varId = "$stem-$lvl"
                         mergedMap[varId] = ModelDetailDto(
                             displayName = "${cfg.displayName.ifBlank { formatModelName(stem) }} (${prettyTierLabel(lvl)})",
                             description = cfg.description.ifBlank { null },
-                            model = reqTarget,
+                            model = cfgId,
                             supportsThinking = true,
                             thinkingLevel = JsonPrimitive(lvl),
                             maxTokens = cfg.maxTokens.takeIf { it > 0 }
                         )
                     }
+                } else if (cfgId !in mergedMap) {
+                    mergedMap[cfgId] = ModelDetailDto(
+                        displayName = cfg.displayName.ifBlank { formatModelName(cfgId) },
+                        description = cfg.description.ifBlank { null },
+                        model = cfgId,
+                        supportsThinking = levels.isNotEmpty(),
+                        maxTokens = cfg.maxTokens.takeIf { it > 0 }
+                    )
                 }
-            } else if (cfgId !in mergedMap) {
-                val existingFromV1 = parsed.models[cfgId]?.takeIf { isDetailEligible(cfgId, it) }
-                mergedMap[cfgId] = existingFromV1 ?: ModelDetailDto(
-                    displayName = cfg.displayName.ifBlank { formatModelName(cfgId) },
-                    description = cfg.description.ifBlank { null },
-                    model = cfgId,
-                    supportsThinking = levels.isNotEmpty(),
-                    maxTokens = cfg.maxTokens.takeIf { it > 0 }
-                )
             }
         }
 
