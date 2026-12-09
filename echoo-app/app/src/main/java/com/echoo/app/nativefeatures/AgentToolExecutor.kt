@@ -38,7 +38,8 @@ data class AgentToolResult(
  */
 class AgentToolExecutor(
     context: Context,
-    private val shellRunner: LocalShellRunner
+    private val shellRunner: LocalShellRunner,
+    private val inAppBrowser: EchooInAppBrowser? = null
 ) {
     private val appContext = context.applicationContext
     private val checkpointsDir = File(appContext.filesDir, "checkpoints").apply { mkdirs() }
@@ -244,6 +245,45 @@ class AgentToolExecutor(
             },
             required = listOf("key", "value")
         ))
+        add(toolDecl(
+            name = "remember_memory",
+            description = "Save an important user preference or project fact into persistent Agent Memory (.echoo/MEMORY.md + UI Memory).",
+            properties = buildJsonObject {
+                put("fact", prop("string", "Short clear fact or preference to remember across chats"))
+            },
+            required = listOf("fact")
+        ))
+        add(toolDecl(
+            name = "manage_notes",
+            description = "Create, read, list, or delete Markdown notes in the workspace (.echoo/notes/).",
+            properties = buildJsonObject {
+                put("action", prop("string", "One of: list, read, write, delete"))
+                put("title", prop("string", "Note title / filename"))
+                put("content", prop("string", "Markdown note content (for write)"))
+            },
+            required = listOf("action")
+        ))
+        add(toolDecl(
+            name = "manage_server",
+            description = "Start, stop, or list background dev servers in Echoo Shell (e.g. python3 -m http.server 8080).",
+            properties = buildJsonObject {
+                put("action", prop("string", "One of: start, stop, list"))
+                put("name", prop("string", "Short server label (for start)"))
+                put("command", prop("string", "Shell command to run in background (for start)"))
+                put("id", prop("string", "Server ID (for stop)"))
+            },
+            required = listOf("action")
+        ))
+        add(toolDecl(
+            name = "browser_action",
+            description = "Control Echoo's built-in Android WebView browser: open any URL/local HTML/search, read active page text & links, or evaluate JS.",
+            properties = buildJsonObject {
+                put("action", prop("string", "One of: open, read_page, eval_js"))
+                put("target", prop("string", "URL, search query, or local HTML path (for open)"))
+                put("script", prop("string", "JavaScript snippet to evaluate inside the active browser page (for eval_js)"))
+            },
+            required = listOf("action")
+        ))
     }
 
     fun previewMeta(name: String, args: JsonObject?): Triple<String, String, String> {
@@ -261,6 +301,10 @@ class AgentToolExecutor(
             "present_file" -> Triple("file_card", "Attaching file", path.ifBlank { "output" })
             "open_preview" -> Triple("preview", "Opening preview", args?.get("target")?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { "preview" })
             "update_echoo_setting" -> Triple("setting", "Updating setting", args?.get("key")?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { "setting" })
+            "remember_memory" -> Triple("env", "Saving memory", args?.get("fact")?.jsonPrimitive?.contentOrNull?.trim()?.take(50).orEmpty())
+            "manage_notes" -> Triple("write", "Notes", args?.get("title")?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { args?.get("action")?.jsonPrimitive?.contentOrNull ?: "notes" })
+            "manage_server" -> Triple("shell", "Local server", args?.get("name")?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { args?.get("action")?.jsonPrimitive?.contentOrNull ?: "server" })
+            "browser_action" -> Triple("web", "Echoo Browser", args?.get("target")?.jsonPrimitive?.contentOrNull?.trim()?.take(60).orEmpty().ifBlank { args?.get("action")?.jsonPrimitive?.contentOrNull ?: "browser" })
             else -> Triple("shell", "Running tool", name)
         }
     }
@@ -330,6 +374,10 @@ class AgentToolExecutor(
                 "present_file" -> execPresentFile(wsRoot, args, ::elapsed)
                 "open_preview" -> execOpenPreview(wsRoot, args, ::elapsed)
                 "update_echoo_setting" -> execUpdateSetting(args, ::elapsed)
+                "remember_memory" -> execRememberMemory(wsRoot, args, ::elapsed)
+                "manage_notes" -> execManageNotes(wsRoot, args, ::elapsed)
+                "manage_server" -> execManageServer(args, ::elapsed)
+                "browser_action" -> execBrowserAction(wsRoot, args, ::elapsed)
                 else -> AgentToolResult(false, "shell", "Unknown tool", name, "Unsupported tool: $name", elapsed())
             }
         } catch (e: Exception) {
@@ -654,6 +702,122 @@ class AgentToolExecutor(
             durationMs = elapsed(),
             uiAction = uiAction
         )
+    }
+
+    private fun execRememberMemory(wsRoot: File, args: JsonObject?, elapsed: () -> Long): AgentToolResult {
+        val fact = args?.get("fact")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        if (fact.isBlank()) return failResult("env", "Saving memory", "", "Missing 'fact'", elapsed())
+        val memFile = File(wsRoot, ".echoo/MEMORY.md")
+        memFile.parentFile?.mkdirs()
+        val existing = if (memFile.exists()) runCatching { memFile.readText(Charsets.UTF_8) }.getOrDefault("") else "# Echoo Agent Memory\n"
+        val updated = existing.trimEnd() + "\n- $fact\n"
+        memFile.writeText(updated, Charsets.UTF_8)
+        val uiAction = JSONObject().put("type", "memory_added").put("fact", fact)
+        return AgentToolResult(
+            ok = true,
+            toolType = "env",
+            verb = "Saved memory",
+            target = fact.take(60),
+            output = "Saved to persistent Agent Memory: $fact",
+            durationMs = elapsed(),
+            uiAction = uiAction
+        )
+    }
+
+    private fun execManageNotes(wsRoot: File, args: JsonObject?, elapsed: () -> Long): AgentToolResult {
+        val action = args?.get("action")?.jsonPrimitive?.contentOrNull?.trim()?.lowercase().orEmpty()
+        val title = args?.get("title")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        val content = args?.get("content")?.jsonPrimitive?.contentOrNull ?: ""
+        val notesDir = File(wsRoot, ".echoo/notes").apply { mkdirs() }
+        val safeName = title.replace(Regex("[^a-zA-Z0-9._ -]"), "_").trim().ifBlank { "note_${System.currentTimeMillis()}" }
+            .let { if (it.endsWith(".md", true)) it else "$it.md" }
+
+        return when (action) {
+            "list" -> {
+                val files = notesDir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() }.orEmpty()
+                val out = if (files.isEmpty()) "(no notes saved in .echoo/notes)"
+                else files.joinToString("\n") { "- ${it.name} (${it.length()} bytes)" }
+                AgentToolResult(true, "list", "Listed notes", "${files.size} note(s)", out, elapsed())
+            }
+            "read" -> {
+                if (title.isBlank()) return failResult("read", "Read note", "", "Missing note title", elapsed())
+                val f = File(notesDir, safeName)
+                if (!f.exists()) return failResult("read", "Read note", title, "Note not found: $safeName", elapsed())
+                AgentToolResult(true, "read", "Read note", f.name, f.readText(Charsets.UTF_8), elapsed())
+            }
+            "write" -> {
+                if (title.isBlank()) return failResult("write", "Saved note", "", "Missing note title", elapsed())
+                val f = File(notesDir, safeName)
+                f.writeText(content, Charsets.UTF_8)
+                val uiAction = JSONObject().put("type", "note_saved").put("title", title).put("content", content)
+                AgentToolResult(true, "write", "Saved note", f.name, "Saved note ${f.absolutePath}", elapsed(), uiAction = uiAction)
+            }
+            "delete" -> {
+                if (title.isBlank()) return failResult("write", "Deleted note", "", "Missing note title", elapsed())
+                val f = File(notesDir, safeName)
+                val ok = f.delete()
+                AgentToolResult(ok, "write", "Deleted note", f.name, if (ok) "Deleted $safeName" else "Note not found", elapsed())
+            }
+            else -> failResult("write", "Notes", action, "Invalid action '$action' (use list|read|write|delete)", elapsed())
+        }
+    }
+
+    private fun execManageServer(args: JsonObject?, elapsed: () -> Long): AgentToolResult {
+        val action = args?.get("action")?.jsonPrimitive?.contentOrNull?.trim()?.lowercase().orEmpty()
+        return when (action) {
+            "start" -> {
+                val name = args?.get("name")?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { "Dev Server" }
+                val cmd = args?.get("command")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                if (cmd.isBlank()) return failResult("shell", "Start server", name, "Missing 'command'", elapsed())
+                val res = shellRunner.startBackgroundServer(name, cmd, "1")
+                AgentToolResult(res.optBoolean("ok"), "shell", "Started server", res.optString("id", name), res.toString(2), elapsed())
+            }
+            "stop" -> {
+                val id = args?.get("id")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                val res = shellRunner.stopBackgroundServer(id)
+                AgentToolResult(res.optBoolean("ok"), "shell", "Stopped server", id, res.toString(2), elapsed())
+            }
+            "list" -> {
+                val raw = shellRunner.listBackgroundServersJson()
+                AgentToolResult(true, "shell", "Listed servers", "E-Shell servers", raw, elapsed())
+            }
+            else -> failResult("shell", "Server", action, "Invalid action '$action' (use start|stop|list)", elapsed())
+        }
+    }
+
+    private fun execBrowserAction(wsRoot: File, args: JsonObject?, elapsed: () -> Long): AgentToolResult {
+        val action = args?.get("action")?.jsonPrimitive?.contentOrNull?.trim()?.lowercase().orEmpty()
+        val browser = inAppBrowser
+        return when (action) {
+            "open" -> {
+                val rawTarget = args?.get("target")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                if (rawTarget.isBlank()) return failResult("web", "Echoo Browser", "", "Missing 'target'", elapsed())
+                val resolved = if (rawTarget.startsWith("http://", true) || rawTarget.startsWith("https://", true) || !rawTarget.contains('/')) {
+                    rawTarget
+                } else {
+                    resolveAccessiblePath(wsRoot, rawTarget)?.absolutePath ?: rawTarget
+                }
+                if (browser != null) {
+                    browser.open(resolved, "Echoo Browser")
+                    AgentToolResult(true, "web", "Opened in Browser", resolved.take(70), "Opened $resolved inside Echoo In-App Browser", elapsed())
+                } else {
+                    val uiAction = JSONObject().put("type", "open_preview").put("target", resolved).put("isUrl", true).put("title", "Echoo Browser")
+                    AgentToolResult(true, "web", "Opened in Browser", resolved.take(70), "Opened $resolved", elapsed(), uiAction = uiAction)
+                }
+            }
+            "read_page" -> {
+                if (browser == null) return failResult("web", "Read page", "", "Browser controller unavailable", elapsed())
+                val summary = browser.readActivePageSummary()
+                AgentToolResult(summary.optBoolean("ok", true), "web", "Read browser page", browser.currentUrl.take(60), summary.toString(2), elapsed())
+            }
+            "eval_js" -> {
+                val script = args?.get("script")?.jsonPrimitive?.contentOrNull.orEmpty()
+                if (browser == null || script.isBlank()) return failResult("web", "Eval JS", "", "Browser unavailable or empty script", elapsed())
+                val out = browser.evaluateScript(script)
+                AgentToolResult(true, "web", "Evaluated JS", browser.currentUrl.take(60), out, elapsed())
+            }
+            else -> failResult("web", "Echoo Browser", action, "Invalid action '$action' (use open|read_page|eval_js)", elapsed())
+        }
     }
 
     private fun buildFileCardAction(file: File, label: String): JSONObject {

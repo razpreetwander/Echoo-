@@ -458,20 +458,23 @@ html[data-font="system"],html[data-font="system"] body{--font:system-ui,-apple-s
 body,button,input,textarea,select{font-family:var(--font)}
 #toast{z-index:10050}
 
-/* Scrollable model menu keeping #quotaMenuBox pinned & readable */
+/* Scrollable viewport-clamped model menu & responsive cards (no off-screen overflow) */
+html,body,.app,.main,.page,.subpage,#agentBody,.messages,.ag-timeline{max-width:100%;box-sizing:border-box;overflow-x:hidden}
 #modelWrap{max-width:56vw;min-width:0;flex:0 1 auto}
 #modelBtn{max-width:100%;min-width:0;padding:5px 9px}
 #modelName{display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:100%;font-size:13.5px}
 #modelName b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 #chatTitle{min-width:0;max-width:none;flex:1 1 0;overflow:hidden;margin-left:2px}
-#modelMenu{max-height:min(74dvh,520px);overflow-y:auto;overscroll-behavior:contain;min-width:290px}
-#modelListInner{display:flex;flex-direction:column;gap:2px}
+#modelMenu{position:fixed!important;left:10px!important;right:10px!important;top:52px!important;width:auto!important;min-width:0!important;max-width:min(420px,calc(100vw - 20px))!important;margin:0!important;max-height:min(72dvh,500px);overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;box-sizing:border-box;z-index:90}
+.mcard,.mcard-top,.mcard-title,.mi,#quotaMenuBox,.q-grp,.q-grp-t,.ag-connect-cta{max-width:100%;min-width:0;box-sizing:border-box}
+.q-grp-t{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+#modelListInner{display:flex;flex-direction:column;gap:2px;min-width:0}
 #modelHeadBar{display:flex;align-items:center;gap:8px;padding:6px 10px 8px;border-bottom:1px solid var(--line);margin-bottom:4px;font-size:12px}
 #modelHeadBar .ag-dot{width:8px;height:8px;border-radius:50%;flex-shrink:0;background:#8a8a8f}
 #modelHeadBar .ag-dot.on{background:#1b9e4b}
 #modelHeadBar .ag-dot.wait{background:#d97706;animation:blink 1.2s infinite}
 #modelHeadBar .ag-lbl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-weight:600}
-.mquota{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:700;padding:2px 7px;border-radius:999px;background:rgba(27,158,75,.14);color:#1b9e4b;flex-shrink:0}
+.mquota{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:700;padding:2px 7px;border-radius:999px;background:rgba(27,158,75,.14);color:#1b9e4b;flex-shrink:0;max-width:45vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mquota.warn{background:rgba(217,119,6,.16);color:#d97706}
 .mquota.low{background:rgba(229,72,77,.16);color:#e5484d}
 .mbadge{display:inline-block;font-size:10px;font-weight:700;padding:1px 5px;border-radius:5px;background:var(--soft);color:var(--muted);margin-left:5px;vertical-align:middle}
@@ -479,6 +482,9 @@ body,button,input,textarea,select{font-family:var(--font)}
 .mi-meta .mname{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mi-meta .mdesc{font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
 .ag-connect-cta{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:9px 11px;border-radius:10px;background:rgba(37,99,235,.1);color:var(--blue);font-size:12.5px;font-weight:700;margin-bottom:4px;text-align:left}
+.prompt-nav-fab{position:fixed;right:12px;bottom:84px;z-index:25;display:none;gap:6px;align-items:center}
+.prompt-nav-fab.show{display:inline-flex}
+.pnav-pill{display:inline-flex;align-items:center;gap:4px;padding:6px 10px;border-radius:999px;background:var(--card);border:1px solid var(--line);color:var(--fg);font-size:11.5px;font-weight:700;box-shadow:0 4px 14px #00000024}
 
 /* Engine badge in sidebar */
 #engineBadge{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;padding:3px 9px;border-radius:12px;margin-left:auto;margin-right:4px;cursor:pointer;border:1px solid transparent;transition:all .2s ease}
@@ -1584,6 +1590,41 @@ html:not([data-theme="dark"]) .ag-err-card{color:#991b1b;background:rgba(239,68,
       }
       global.open(url, '_blank');
       return true;
+    },
+
+    openBrowser(target, title = 'Echoo Browser') {
+      if (hasBridge() && typeof global.AndroidBridge.openInAppBrowser === 'function') {
+        global.AndroidBridge.openInAppBrowser(String(target || ''), String(title || 'Echoo Browser'));
+        return true;
+      }
+      if (typeof global.openEchooPreview === 'function') {
+        global.openEchooPreview(target, /^https?:\/\//i.test(String(target || '')), title);
+        return true;
+      }
+      return false;
+    },
+
+    startServer(name, command) {
+      if (!hasBridge() || typeof global.AndroidBridge.startBackgroundServer !== 'function') {
+        return { ok: false, message: 'Android APK required for background servers' };
+      }
+      return parseJsonSafe(global.AndroidBridge.startBackgroundServer(String(name || 'Server'), String(command || '')), { ok: false });
+    },
+
+    stopServer(id) {
+      if (!hasBridge() || typeof global.AndroidBridge.stopBackgroundServer !== 'function') return { ok: false };
+      return parseJsonSafe(global.AndroidBridge.stopBackgroundServer(String(id || '')), { ok: false });
+    },
+
+    listServers() {
+      if (!hasBridge() || typeof global.AndroidBridge.listBackgroundServersJson !== 'function') return [];
+      return parseJsonSafe(global.AndroidBridge.listBackgroundServersJson(), []);
+    },
+
+    setVaultEnv(envMap) {
+      if (hasBridge() && typeof global.AndroidBridge.setVaultEnvJson === 'function') {
+        try { global.AndroidBridge.setVaultEnvJson(JSON.stringify(envMap || {})); } catch (e) {}
+      }
     },
 
     openAppSettings() {
@@ -3662,6 +3703,80 @@ openProject = function(id) {
     return (v && /hi/i.test(v.lang || '')) ? 'hi-IN' : 'en-IN';
   }
 
+  function getNotesList() {
+    const arr = LS.get('agNotes', []);
+    return Array.isArray(arr) ? arr : [];
+  }
+  function syncNoteToDisk(note) {
+    if (!note || !note.title) return;
+    const safe = String(note.title).replace(/[^a-zA-Z0-9._ -]/g, '_').trim() || 'note';
+    const fname = /\.md$/i.test(safe) ? safe : `${safe}.md`;
+    N.writeFile('.echoo/notes/' + fname, String(note.content || ''));
+  }
+
+  function getAgentSkills() {
+    const arr = LS.get('agSkills', null);
+    if (Array.isArray(arr)) return arr;
+    return [
+      {
+        id: 'android-builder',
+        name: 'Android Web & APK Builder',
+        description: 'Build standalone HTML5 / Android code & attach outputs cleanly',
+        instructions: 'Always test generated code with python/node/shell before presenting final files via present_file or browser_action.',
+        enabled: true
+      }
+    ];
+  }
+
+  function getVaultState() {
+    const def = { pinHash: '', secrets: [], privateNotes: [], exportToShell: true };
+    const saved = LS.get('agVault', {});
+    const out = Object.assign(def, saved && typeof saved === 'object' ? saved : {});
+    if (!Array.isArray(out.secrets)) out.secrets = [];
+    if (!Array.isArray(out.privateNotes)) out.privateNotes = [];
+    return out;
+  }
+
+  function simplePinHash(pin) {
+    const s = String(pin || '');
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return 'v1_' + (h >>> 0).toString(16);
+  }
+
+  function syncVaultEnv() {
+    const v = getVaultState();
+    const map = {};
+    if (v.exportToShell !== false) {
+      (v.secrets || []).forEach(item => {
+        if (item && item.key && item.val && item.enabled !== false) {
+          map[String(item.key).trim()] = String(item.val);
+        }
+      });
+    }
+    N.setVaultEnv(map);
+  }
+  syncVaultEnv();
+
+  function buildFullBackupPayload() {
+    return {
+      schema: 'echoo_backup_v1',
+      exportedAt: new Date().toISOString(),
+      chats,
+      projects,
+      agentSecurity: getAgentSecurity(),
+      globalContext: getGlobalContextEntries(),
+      agentMemory: getAgentMemoryCfg(),
+      slashCommands: getSlashCommands(),
+      notes: getNotesList(),
+      skills: getAgentSkills(),
+      customApiModels: getCustomApiModels()
+    };
+  }
+
   // Ensure saved model restores cleanly on startup
   const savedModelId = LS.get('curModel', '');
   const initAuth = N.getAuthState();
@@ -4071,41 +4186,41 @@ openProject = function(id) {
         <div class="ag-step-item ${stepCls(s1Done, s1Active, false)}">
           <div class="ag-step-num">${stepIcon(1, s1Done, s1Active, false)}</div>
           <div class="ag-step-body">
-            <b>Step 1 · Google Sign-In</b>
-            <small>${s1Done ? esc(auth.email || 'Authorized Google account') : (s1Active ? 'Waiting for Google browser callback on localhost:51121…' : 'Connect Google OAuth with cloud-platform + aicode access.')}</small>
+            <b>Google Sign-In</b>
+            <small>${s1Done ? esc(auth.email || 'Authorized') : (s1Active ? 'Waiting for browser callback…' : 'Connect Google account')}</small>
           </div>
         </div>
         <div class="ag-step-item ${stepCls(s2Done, s2Active, false)}">
           <div class="ag-step-num">${stepIcon(2, s2Done, s2Active, false)}</div>
           <div class="ag-step-body">
-            <b>Step 2 · CloudCode Project Onboarding</b>
-            <small>${s2Done ? esc(`Project ${auth.projectId || 'provisioned'} · Tier: ${auth.tier || 'active'}`) : (s2Active ? 'Running loadCodeAssist & onboardUser provisioning…' : 'Assigns your personal CloudCode project & tier automatically.')}</small>
+            <b>Project &amp; Tier</b>
+            <small>${s2Done ? esc(`${auth.projectId || 'Active'} · ${auth.tier || 'ready'}`) : (s2Active ? 'Onboarding project…' : 'Auto-provisions access')}</small>
           </div>
         </div>
         <div class="ag-step-item ${stepCls(s3Done, s3Active, s3Warn)}">
           <div class="ag-step-num">${stepIcon(3, s3Done, s3Active, s3Warn)}</div>
           <div class="ag-step-body">
-            <b>Step 3 · Google Account &amp; Model Verification</b>
+            <b>Model Verification</b>
             <small>${
               s3Warn
-                ? esc((auth.authError || 'Google asked for 1-tap account verification.') + (auth.validationReason ? ` (${auth.validationReason})` : ''))
+                ? esc(auth.authError || 'Verification required')
                 : (s3Active
-                    ? 'Syncing live Antigravity models, 5h/7d quotas & checking access…'
+                    ? 'Syncing models & quotas…'
                     : (s3Done
-                        ? `Verified ready · ${modelsCount} live model${modelsCount === 1 ? '' : 's'} available`
-                        : 'Validates live model access & resolves 403 VALIDATION_REQUIRED links.'))
+                        ? `${modelsCount} models ready`
+                        : 'Validates account access'))
             }</small>
             ${s3Warn ? `
               <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
-                <button type="button" class="bigbtn" id="agVerifyNow" style="margin:0;padding:8px 12px;font-size:12.5px">Verify Google Account →</button>
-                <button type="button" class="pill" id="agRecheckVerify">Re-Check Verification</button>
+                <button type="button" class="bigbtn" id="agVerifyNow" style="margin:0;padding:8px 12px;font-size:12.5px">Verify Account →</button>
+                <button type="button" class="pill" id="agRecheckVerify">Re-Check</button>
               </div>` : ''}
           </div>
         </div>
       </div>`;
 
     if (modelsData && modelsData.aicodeScopeMissing && auth.isLoggedIn) {
-      body += `<div class="ag-err" style="background:rgba(217,119,6,.12);color:#d97706">Your current session was signed in before AICode scopes were added. Tap <b>Switch Account</b> once to unlock Hydrogen 4 &amp; live 5h/7d quotas.</div>`;
+      body += `<div class="ag-err" style="background:rgba(217,119,6,.12);color:#d97706">Tap <b>Switch Account</b> once to refresh AICode scopes &amp; live quotas.</div>`;
     }
 
     if (auth.isSigningIn || auth.isListeningForCallback) {
@@ -4359,11 +4474,11 @@ openProject = function(id) {
     }
 
     if (!list.length) {
-      html += `<div class="muted" style="font-size:12px;padding:8px 10px">${auth.isLoggedIn ? 'Fetching active Antigravity models…' : 'Sign in above or add a Custom API model.'}</div>`;
+      html += `<div class="muted" style="font-size:12px;padding:8px 10px">${auth.isLoggedIn ? 'Syncing models…' : 'Sign in or add Custom API.'}</div>`;
     } else {
       const { sections, customOnly } = groupModelsForMenu(list);
       for (const [secTitle, groups] of sections) {
-        html += `<div class="mgrp-hdr"><span>${esc(secTitle)}</span><span>${groups.length} ${groups.length === 1 ? 'model' : 'models'}</span></div>`;
+        html += `<div class="mgrp-hdr"><span>${esc(secTitle)}</span><span>${groups.length}</span></div>`;
         for (const grp of groups) {
           const activeVar = grp.variants.find(v => v.model.id === curModel);
           const pickVar = activeVar || grp.variants.find(v => v.tierLabel === 'High' || v.tierLabel === 'Medium') || grp.variants[0];
@@ -4372,23 +4487,26 @@ openProject = function(id) {
             ? rep.remainingPercent
             : (typeof rep.remainingFraction === 'number' ? +(rep.remainingFraction * 100).toFixed(1) : null);
           const qTxt = rep.remainingText || (pct != null ? `${Math.round(pct)}%` : '');
+          const shortReset = rep.resetCountdown ? String(rep.resetCountdown).replace(/^Resets in\s*/i, '') : '';
           const qHtml = qTxt
-            ? `<span class="mquota ${quotaClass(pct)}" title="${esc(rep.resetTime || '')}">${esc(qTxt)}${rep.resetCountdown ? ' · ' + esc(rep.resetCountdown) : ''}</span>`
+            ? `<span class="mquota ${quotaClass(pct)}" title="${esc(rep.resetTime || '')}">${esc(qTxt)}${shortReset ? ' · ' + esc(shortReset) : ''}</span>`
             : '';
           const ctxBadge = rep.contextLimit ? `<span class="mbadge">${Math.round(rep.contextLimit / 1000)}k</span>` : '';
-          const tierBtns = grp.variants.length > 1 || grp.variants.some(v => v.tierLabel)
+          const hasTiers = grp.variants.length > 1 || grp.variants.some(v => v.tierLabel);
+          const tierBtns = hasTiers
             ? `<div class="mtiers">${grp.variants.map(v => {
-                const lbl = v.tierLabel || 'Default';
+                const lbl = ({ Minimal: 'Min', Medium: 'Med', 'Extra High': 'XHigh' }[v.tierLabel] || v.tierLabel || 'Default');
                 const isVarSel = v.model.id === curModel;
                 return `<button type="button" class="mtier-btn ${isVarSel ? 'sel' : ''}" data-model="${esc(v.model.id)}">${esc(lbl)}</button>`;
               }).join('')}</div>`
             : '';
+          const compactSub = !hasTiers && rep.desc && rep.desc.length <= 36 ? `<div class="mcard-sub">${esc(rep.desc)}</div>` : '';
 
           html += `<div class="mcard ${activeVar ? 'sel' : ''}" data-card-model="${esc(pickVar.model.id)}">
             <div class="mcard-top">
               <div style="flex:1;min-width:0">
                 <div class="mcard-title">${esc(grp.baseName)}${ctxBadge}</div>
-                <div class="mcard-sub">${esc(rep.desc || grp.variants.map(v => v.tierLabel).filter(Boolean).join(' · ') || rep.id)}</div>
+                ${compactSub}
               </div>
               ${qHtml}
             </div>
@@ -4410,7 +4528,7 @@ openProject = function(id) {
     }
 
     html += `<button type="button" class="mi" id="agAddByomQuick" style="border-top:1px dashed var(--line);margin-top:6px;opacity:.85">
-      <div class="mi-meta"><div class="mname"><b>+ Add Custom API Model</b></div><div class="mdesc">Connect OpenAI, OpenRouter, Groq or custom endpoint</div></div>
+      <div class="mi-meta"><div class="mname"><b>+ Add Custom API Model</b></div></div>
     </button>`;
 
     inner.innerHTML = html;
@@ -4483,24 +4601,24 @@ openProject = function(id) {
     const groups = (modelsData && Array.isArray(modelsData.quotaGroups)) ? modelsData.quotaGroups : [];
 
     if (!auth.isLoggedIn) {
-      box.innerHTML = `<div class="q-head"><span>Antigravity Quotas</span><button type="button" class="q-edit" id="qSignInNow">Sign in</button></div>
-        <div class="muted" style="font-size:12px">Sign in with Google Antigravity to see real 5h &amp; 7d quota limits.</div>`;
+      box.innerHTML = `<div class="q-head"><span>Quotas</span><button type="button" class="q-edit" id="qSignInNow">Sign in</button></div>
+        <div class="muted" style="font-size:12px">Sign in for 5h &amp; 7d limits.</div>`;
       if ($('qSignInNow')) $('qSignInNow').onclick = e => { e.stopPropagation(); closeModel(); openAntigravityAuthSheet(); };
       return;
     }
 
-    const header = `<div class="q-head"><span>Antigravity Live Quotas</span><button type="button" class="q-edit" id="qRefBtn">Refresh</button></div>`;
+    const header = `<div class="q-head"><span>Live Quotas</span><button type="button" class="q-edit" id="qRefBtn">Refresh</button></div>`;
     if (!groups.length) {
       const list = getActiveModelList();
       const sel = list.find(m => m.id === curModel && !m.isCustomApi);
       if (sel && (sel.remainingText || typeof sel.remainingPercent === 'number')) {
         const pct = typeof sel.remainingPercent === 'number' ? sel.remainingPercent : parseFloat(sel.remainingText);
         box.innerHTML = header + `<div class="q-item">
-          <div class="q-meta"><span><b>${esc(cleanBaseModelName(sel))}</b>: <b>${esc(sel.remainingText || (pct + '%'))}</b> left</span><span class="muted">${esc(sel.resetCountdown || 'Live')}</span></div>
+          <div class="q-meta"><span><b>${esc(cleanBaseModelName(sel))}</b> · <b>${esc(sel.remainingText || (pct + '%'))}</b></span><span class="muted">${esc(sel.resetCountdown || 'Live')}</span></div>
           <div class="q-bar"><div class="q-fill ${quotaClass(pct)}" style="width:${Math.max(0, Math.min(100, pct))}%"></div></div>
         </div>`;
       } else {
-        box.innerHTML = header + `<div class="muted" style="font-size:12px">Tap Refresh to load latest account quota summary.</div>`;
+        box.innerHTML = header + `<div class="muted" style="font-size:12px">Tap Refresh to sync quotas.</div>`;
       }
     } else {
       const rowsHtml = groups.map(g => {
@@ -4518,13 +4636,13 @@ openProject = function(id) {
           if (!b) return '';
           const p = fmtPct(b);
           const w = typeof b.remainingFraction === 'number' ? Math.max(0, Math.min(100, b.remainingFraction * 100)) : (b.remainingPercent || 0);
-          return `<div class="q-item" style="margin-top:5px">
-            <div class="q-meta"><span><b>${esc(lbl)}</b> · <b>${esc(p)}</b></span><span class="muted">${esc(b.resetCountdown || '')}</span></div>
+          return `<div class="q-item" style="margin-top:4px">
+            <div class="q-meta"><span><b>${esc(lbl)}</b> · <b>${esc(p)}</b></span><span class="muted">${esc(String(b.resetCountdown || '').replace(/^Resets in\s*/i, ''))}</span></div>
             <div class="q-bar"><div class="q-fill ${quotaClass(w)}" style="width:${w}%"></div></div>
           </div>`;
         };
         return `<div class="q-grp">
-          <div class="q-grp-t"><span>${esc(g.label || g.groupId)}</span><span class="muted">${b5 ? ('5h · ' + fmtPct(b5)) : ''}${b5 && bw ? ' | ' : ''}${bw ? ('7d · ' + fmtPct(bw)) : ''}</span></div>
+          <div class="q-grp-t"><span>${esc(g.label || g.groupId)}</span><span class="muted">${b5 ? ('5h ' + fmtPct(b5)) : ''}${b5 && bw ? ' · ' : ''}${bw ? ('7d ' + fmtPct(bw)) : ''}</span></div>
           ${formatChipAndBar('5h', b5)}
           ${formatChipAndBar('7d', bw)}
         </div>`;
@@ -4717,6 +4835,14 @@ openProject = function(id) {
       if (slice.length) {
         parts.push('Agent Memory (Persistent User Facts & Preferences):\n' + slice.join('\n'));
       }
+    }
+    const enabledSkills = getAgentSkills().filter(sk => sk && sk.enabled !== false && String(sk.instructions || '').trim());
+    if (enabledSkills.length) {
+      parts.push('Active Agent Skills:\n' + enabledSkills.map(sk => `- ${sk.name}: ${String(sk.instructions).trim()}`).join('\n'));
+    }
+    const notes = getNotesList();
+    if (notes.length && !isLive) {
+      parts.push(`Workspace Notes available via manage_notes (${notes.length}): ${notes.slice(0, 8).map(n => n.title).join(', ')}`);
     }
     if (sec.customRules && sec.customRules.trim()) {
       parts.push(`User Custom Agent Rules:\n${sec.customRules.trim()}`);
@@ -5043,6 +5169,24 @@ openProject = function(id) {
       } else if (k === 'voice_id') {
         N.setFishVoice(action.value, action.value); toast('Voice updated');
       }
+      return;
+    }
+    if (action.type === 'memory_added' && action.fact) {
+      const mem = getAgentMemoryCfg();
+      mem.items.unshift({ id: 'm_' + Date.now(), text: String(action.fact).trim(), ts: Date.now() });
+      mem.items = mem.items.slice(0, mem.maxItems || 12);
+      LS.set('agMemoryCfg', mem);
+      if (typeof renderAgent === 'function') renderAgent();
+      return;
+    }
+    if (action.type === 'note_saved' && action.title) {
+      const list = getNotesList();
+      const idx = list.findIndex(x => String(x.title || '').toLowerCase() === String(action.title).trim().toLowerCase());
+      const entry = { id: 'n_' + Date.now(), title: String(action.title).trim(), content: String(action.content || ''), ts: Date.now() };
+      if (idx >= 0) list[idx] = entry;
+      else list.unshift(entry);
+      LS.set('agNotes', list);
+      if (typeof renderAgent === 'function') renderAgent();
     }
   }
 
@@ -5754,10 +5898,78 @@ openProject = function(id) {
   };
 
   const _origRunShell = runShell;
+  const termHist = LS.get('eshellHist', []);
+  let termHistIdx = termHist.length;
+
+  const _origRenderTerminal = renderTerminal;
+  renderTerminal = function () {
+    _origRenderTerminal();
+    const head = $('tmHead');
+    if (head && !$('tmTitleTag')) {
+      const tag = document.createElement('span');
+      tag.id = 'tmTitleTag';
+      tag.textContent = 'E-Shell';
+      tag.style.cssText = 'font-size:12px;font-weight:800;padding:2px 8px;border-radius:999px;background:#111;color:#fff;margin-right:4px;flex-shrink:0';
+      head.appendChild(tag);
+      const srvBtn = document.createElement('button');
+      srvBtn.type = 'button';
+      srvBtn.textContent = 'Servers';
+      srvBtn.style.cssText = 'font-size:11.5px;font-weight:700;padding:3px 9px;border-radius:8px;background:#2563eb;color:#fff;flex-shrink:0';
+      srvBtn.onclick = () => { if (typeof window.openServersManager === 'function') window.openServersManager(); };
+      head.appendChild(srvBtn);
+    }
+    const inp = $('termIn');
+    if (inp) inp.placeholder = 'E-Shell cmd (ls, pwd, python3, eshell-help)…';
+  };
+
+  document.querySelectorAll('#tmKeys [data-key]').forEach(b => {
+    b.onclick = () => {
+      const k = b.dataset.key;
+      const inp = $('termIn');
+      if (!inp) return;
+      if (k === '—') inp.value += '-';
+      else if (k === '/') inp.value += '/';
+      else if (k === 'TAB') inp.value += '  ';
+      else if (k === 'ESC') { inp.value = ''; termHistIdx = termHist.length; }
+      else if (k === 'HOME') { inp.selectionStart = inp.selectionEnd = 0; }
+      else if (k === 'END') { const n = inp.value.length; inp.selectionStart = inp.selectionEnd = n; }
+      else if (k === '↑') {
+        if (termHist.length && termHistIdx > 0) {
+          termHistIdx--;
+          inp.value = termHist[termHistIdx] || '';
+        }
+      } else if (k === '↓') {
+        if (termHistIdx < termHist.length - 1) {
+          termHistIdx++;
+          inp.value = termHist[termHistIdx] || '';
+        } else {
+          termHistIdx = termHist.length;
+          inp.value = '';
+        }
+      }
+      inp.focus();
+    };
+  });
+
   runShell = async function (cmd, si) {
     const c = cmd.trim();
     if (!c) return;
+    if (termHist[termHist.length - 1] !== c) {
+      termHist.push(c);
+      if (termHist.length > 50) termHist.shift();
+      LS.set('eshellHist', termHist);
+    }
+    termHistIdx = termHist.length;
     if (c === 'clear') { sessions[si].log = ''; paintLog(); return; }
+    if (c === 'eshell-help' || c === 'help') {
+      await termPrint(si, [
+        A(36, 'Echoo Shell (E-Shell) · Local Android Environment'),
+        'Built-in: clear, cd, pwd, ls, cat, sh, python3, git, curl, env',
+        'Background servers: open Agent -> Local Servers or ask Agent manage_server',
+        'Vault env vars: exported automatically when enabled in Agent -> Private Vault'
+      ], 20);
+      return;
+    }
     if (N.isAndroid()) {
       const res = await N.execShell(String(sessions[si]?.n || (si + 1)), c);
       if (res) {
@@ -5767,14 +5979,14 @@ openProject = function(id) {
         if (!lines.length && res.exit_code === 0) lines.push(A(32, '✓ (exit 0)'));
         else if (!lines.length && res.exit_code !== 0) lines.push(A(31, '✗ (exit ' + res.exit_code + ')'));
         while (lines.length && lines[lines.length - 1] === '') lines.pop();
-        if (lines.length) await termPrint(si, lines, 35);
+        if (lines.length) await termPrint(si, lines, 25);
         return;
       }
     }
     return _origRunShell(cmd, si);
   };
 
-  /* ---------- 9. Projects: ZIP Export, Fullscreen Preview, Real AI Chat & Code Review ---------- */
+  /* ---------- 9. Projects: ZIP Export, In-Built Browser Preview, Real AI Chat & Code Review ---------- */
   const _origPushProject = pushProject;
   pushProject = async function (p) {
     if (!N.isAndroid()) return _origPushProject(p);
@@ -5807,7 +6019,10 @@ openProject = function(id) {
     return ov;
   }
 
-  window.openEchooPreview = function (target, isUrl = false, title = 'Live Preview') {
+  window.openEchooPreview = function (target, isUrl = false, title = 'Echoo Browser') {
+    if (N.isAndroid() && N.openBrowser(target, title)) {
+      return;
+    }
     const ov = ensurePreviewOverlay();
     const frame = $('pvOvFrame');
     $('pvOvTitle').textContent = title || target || 'Live Preview';
@@ -6693,9 +6908,354 @@ openProject = function(id) {
     openPage($('pgSub'));
   };
 
+  window.openEchooBrowserLaunch = function () {
+    const b = $('subB');
+    if (!b) return;
+    b.dataset.kind = 'browser';
+    $('subT').textContent = 'Echoo Browser';
+    b.innerHTML = `
+      <div class="card" style="padding:12px">
+        <input class="fld" id="ebUrlIn" placeholder="https:// or search query…" value="https://duckduckgo.com">
+        <button type="button" class="bigbtn" id="ebGoBtn" style="margin-top:8px">Open In-Built Browser</button>
+      </div>
+      <div class="sec">Quick Launch</div>
+      <div class="card">
+        <button type="button" class="row" data-eb-u="http://127.0.0.1:8080"><div style="flex:1"><b>Localhost :8080</b></div><small>Open</small></button>
+        <button type="button" class="row" data-eb-u="https://github.com"><div style="flex:1"><b>GitHub</b></div><small>Open</small></button>
+        <button type="button" class="row" data-eb-u="https://youtube.com"><div style="flex:1"><b>YouTube</b></div><small>Open</small></button>
+      </div>
+      <p class="hint">Built-in WebView supports Desktop/Mobile mode, Eruda DevTools inspector, localhost servers &amp; agent page reading.</p>`;
+    $('ebGoBtn').onclick = () => {
+      const u = ($('ebUrlIn')?.value || '').trim() || 'https://duckduckgo.com';
+      N.openBrowser(u, 'Echoo Browser');
+    };
+    b.querySelectorAll('[data-eb-u]').forEach(btn => btn.onclick = () => N.openBrowser(btn.dataset.ebU, 'Echoo Browser'));
+    openPage($('pgSub'));
+  };
+
+  window.openServersManager = function () {
+    const b = $('subB');
+    if (!b) return;
+    b.dataset.kind = 'servers';
+    $('subT').textContent = 'E-Shell Local Servers';
+    const paint = () => {
+      const list = N.isAndroid() ? N.listServers() : [];
+      b.innerHTML = `
+        <div class="sec">Start Background Server</div>
+        <div class="card" style="padding:12px">
+          <input class="fld" id="srvName" placeholder="Name (e.g. Static Site)">
+          <input class="fld" id="srvCmd" placeholder="Command (e.g. python3 -m http.server 8080)" value="python3 -m http.server 8080">
+          <button type="button" class="bigbtn" id="srvStartBtn" style="margin-top:8px">Start Server</button>
+        </div>
+        <div class="sec">Running Servers (${list.length})</div>
+        ${list.length ? `<div class="card" style="padding:0">${list.map(s => `
+          <div class="row" style="gap:8px;align-items:flex-start">
+            <div style="flex:1;min-width:0">
+              <b>${esc(s.name)}</b> <span class="mbadge">${s.running ? 'Running' : 'Exited'}</span>
+              <div class="muted" style="font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(s.command)}</div>
+              ${s.logTail ? `<pre style="margin:6px 0 0;padding:6px;background:var(--soft);border-radius:6px;font-size:10.5px;overflow:auto;max-height:90px">${esc(s.logTail)}</pre>` : ''}
+            </div>
+            <div style="display:flex;flex-direction:column;gap:4px">
+              ${s.url ? `<button type="button" class="pill" data-srv-open="${esc(s.url)}">Browse</button>` : ''}
+              <button type="button" class="pill" data-srv-stop="${esc(s.id)}" style="color:#e5484d">Stop</button>
+            </div>
+          </div>`).join('')}</div>` : '<div class="hint">No active background servers.</div>'}
+        <button type="button" class="bigbtn ghost" id="srvRefBtn">Refresh Logs</button>`;
+      $('srvStartBtn').onclick = () => {
+        const res = N.startServer($('srvName')?.value, $('srvCmd')?.value);
+        toast(res.message || (res.ok ? 'Server started' : 'Failed'));
+        paint();
+      };
+      $('srvRefBtn').onclick = paint;
+      b.querySelectorAll('[data-srv-open]').forEach(btn => btn.onclick = () => N.openBrowser(btn.dataset.srvOpen, 'Local Server'));
+      b.querySelectorAll('[data-srv-stop]').forEach(btn => btn.onclick = () => {
+        const res = N.stopServer(btn.dataset.srvStop);
+        toast(res.message || 'Stopped');
+        paint();
+      });
+    };
+    paint();
+    openPage($('pgSub'));
+  };
+
+  window.openNotesPage = function () {
+    const b = $('subB');
+    if (!b) return;
+    b.dataset.kind = 'notes';
+    $('subT').textContent = 'Notes';
+    const paint = () => {
+      const list = getNotesList();
+      const saveList = () => { LS.set('agNotes', list); if (typeof renderAgent === 'function') renderAgent(); };
+      b.innerHTML = `
+        <div class="sec">Add / Edit Markdown Note</div>
+        <div class="card" style="padding:12px">
+          <input class="fld" id="ntTitle" placeholder="Note title">
+          <textarea class="fld" id="ntBody" rows="4" placeholder="Write Markdown note…"></textarea>
+          <button type="button" class="bigbtn" id="ntSaveBtn" style="margin-top:8px">Save Note</button>
+        </div>
+        <div class="sec">Workspace Notes (${list.length})</div>
+        ${list.length ? `<div class="card" style="padding:0">${list.map((n, i) => `
+          <div class="row" style="gap:8px;align-items:flex-start">
+            <div style="flex:1;min-width:0">
+              <b>${esc(n.title)}</b>
+              <div class="muted" style="font-size:12px;white-space:pre-wrap;margin-top:2px">${esc(String(n.content || '').slice(0, 220))}</div>
+            </div>
+            <button type="button" class="pill" data-nt-del="${i}" style="color:#e5484d">Delete</button>
+          </div>`).join('')}</div>` : '<div class="hint">No notes saved yet. AI can also manage notes via manage_notes tool.</div>'}`;
+      $('ntSaveBtn').onclick = () => {
+        const title = ($('ntTitle')?.value || '').trim();
+        const content = ($('ntBody')?.value || '');
+        if (!title) return toast('Enter note title');
+        const entry = { id: 'n_' + Date.now(), title, content, ts: Date.now() };
+        const idx = list.findIndex(x => String(x.title || '').toLowerCase() === title.toLowerCase());
+        if (idx >= 0) list[idx] = entry;
+        else list.unshift(entry);
+        saveList();
+        syncNoteToDisk(entry);
+        toast('Note saved');
+        paint();
+      };
+      b.querySelectorAll('[data-nt-del]').forEach(btn => btn.onclick = () => {
+        list.splice(+btn.dataset.ntDel, 1);
+        saveList();
+        paint();
+      });
+    };
+    paint();
+    openPage($('pgSub'));
+  };
+
+  let vaultSessionUnlocked = false;
+  window.openPrivateVaultPage = function () {
+    const b = $('subB');
+    if (!b) return;
+    b.dataset.kind = 'vault';
+    $('subT').textContent = 'Private Vault & Keys';
+    const paint = () => {
+      const v = getVaultState();
+      if (v.pinHash && !vaultSessionUnlocked) {
+        b.innerHTML = `
+          <div class="card" style="padding:14px">
+            <b>Enter Vault PIN</b>
+            <input class="fld" id="vlPinIn" type="password" inputmode="numeric" placeholder="PIN…" style="margin-top:8px">
+            <button type="button" class="bigbtn" id="vlUnlockBtn" style="margin-top:8px">Unlock Vault</button>
+          </div>`;
+        $('vlUnlockBtn').onclick = () => {
+          if (simplePinHash($('vlPinIn')?.value || '') === v.pinHash) {
+            vaultSessionUnlocked = true;
+            paint();
+          } else {
+            toast('Wrong PIN');
+          }
+        };
+        return;
+      }
+      const saveV = () => { LS.set('agVault', v); syncVaultEnv(); if (typeof renderAgent === 'function') renderAgent(); };
+      b.innerHTML = `
+        <div class="card">
+          <button type="button" class="row" id="vlEnvSw">
+            <div style="flex:1"><b>Export Secrets to E-Shell Env</b><div class="muted" style="font-size:12px">Available as shell env variables</div></div>
+            <span class="sw ${v.exportToShell !== false ? 'on' : ''}"></span>
+          </button>
+        </div>
+        <div class="sec">API Keys &amp; Env Secrets (${v.secrets.length})</div>
+        ${v.secrets.length ? `<div class="card" style="padding:0">${v.secrets.map((s, i) => `
+          <div class="row" style="gap:8px">
+            <div style="flex:1;min-width:0"><b>${esc(s.key)}</b><div class="muted" style="font-size:11.5px">••••••••${esc(String(s.val || '').slice(-4))}</div></div>
+            <button type="button" class="pill" data-vl-del="${i}" style="color:#e5484d">Remove</button>
+          </div>`).join('')}</div>` : '<div class="hint">Store API keys or tokens safely here.</div>'}
+        <div class="sec">Add Secret</div>
+        <div class="card" style="padding:12px">
+          <input class="fld" id="vlKey" placeholder="ENV_NAME (e.g. GITHUB_TOKEN)">
+          <input class="fld" id="vlVal" type="password" placeholder="Secret value">
+          <button type="button" class="bigbtn" id="vlAddSec" style="margin-top:8px">Save Secret</button>
+        </div>
+        <div class="sec">Vault PIN Lock</div>
+        <div class="card" style="padding:12px;display:flex;gap:8px">
+          <input class="fld" id="vlSetPin" type="password" inputmode="numeric" placeholder="${v.pinHash ? 'New PIN (blank removes lock)' : 'Set 4-6 digit PIN'}" style="flex:1;margin:0">
+          <button type="button" class="pill" id="vlSavePin">${v.pinHash ? 'Update' : 'Lock'}</button>
+        </div>`;
+      $('vlEnvSw').onclick = () => { v.exportToShell = (v.exportToShell === false); saveV(); paint(); };
+      $('vlAddSec').onclick = () => {
+        const key = ($('vlKey')?.value || '').trim().replace(/\s+/g, '_');
+        const val = ($('vlVal')?.value || '').trim();
+        if (!key || !val) return toast('Enter key & value');
+        v.secrets.push({ id: 's_' + Date.now(), key, val, enabled: true });
+        saveV();
+        toast('Secret stored');
+        paint();
+      };
+      b.querySelectorAll('[data-vl-del]').forEach(btn => btn.onclick = () => {
+        v.secrets.splice(+btn.dataset.vlDel, 1);
+        saveV();
+        paint();
+      });
+      $('vlSavePin').onclick = () => {
+        const p = ($('vlSetPin')?.value || '').trim();
+        v.pinHash = p ? simplePinHash(p) : '';
+        vaultSessionUnlocked = true;
+        saveV();
+        toast(p ? 'Vault PIN enabled' : 'Vault PIN cleared');
+        paint();
+      };
+    };
+    paint();
+    openPage($('pgSub'));
+  };
+
+  window.openAgentSkillsPage = function () {
+    const b = $('subB');
+    if (!b) return;
+    b.dataset.kind = 'skills';
+    $('subT').textContent = 'Agent Skills';
+    const paint = () => {
+      const list = getAgentSkills();
+      const saveList = () => { LS.set('agSkills', list); if (typeof renderAgent === 'function') renderAgent(); };
+      b.innerHTML = `
+        <div class="sec">Installed Playbooks (${list.length})</div>
+        <div class="card" style="padding:0">
+          ${list.map((s, i) => `<div class="row" style="gap:8px;align-items:flex-start">
+            <div style="flex:1;min-width:0">
+              <b>${esc(s.name)}</b>
+              <div class="muted" style="font-size:12px">${esc(s.description || '')}</div>
+            </div>
+            <button type="button" class="pill" data-sk-tog="${i}">${s.enabled !== false ? 'On' : 'Off'}</button>
+            <button type="button" class="pill" data-sk-del="${i}" style="color:#e5484d">Del</button>
+          </div>`).join('')}
+        </div>
+        <div class="sec">Add Skill (SKILL.md)</div>
+        <div class="card" style="padding:12px">
+          <input class="fld" id="skName" placeholder="Skill name">
+          <textarea class="fld" id="skBody" rows="3" placeholder="Skill instructions for agent…"></textarea>
+          <button type="button" class="bigbtn" id="skAddBtn" style="margin-top:8px">Add Skill</button>
+        </div>`;
+      b.querySelectorAll('[data-sk-tog]').forEach(btn => btn.onclick = () => {
+        const i = +btn.dataset.skTog;
+        list[i].enabled = (list[i].enabled === false);
+        saveList();
+        paint();
+      });
+      b.querySelectorAll('[data-sk-del]').forEach(btn => btn.onclick = () => {
+        list.splice(+btn.dataset.skDel, 1);
+        saveList();
+        paint();
+      });
+      $('skAddBtn').onclick = () => {
+        const name = ($('skName')?.value || '').trim();
+        const instructions = ($('skBody')?.value || '').trim();
+        if (!name || !instructions) return toast('Fill skill name & instructions');
+        const id = name.toLowerCase().replace(/[^a-z0-9-]+/g, '-');
+        list.unshift({ id, name, description: instructions.slice(0, 60), instructions, enabled: true });
+        N.writeFile(`.echoo/skills/${id}/SKILL.md`, `# ${name}\n\n${instructions}\n`);
+        saveList();
+        toast('Skill added');
+        paint();
+      };
+    };
+    paint();
+    openPage($('pgSub'));
+  };
+
+  window.openChatBackupsPage = function () {
+    const b = $('subB');
+    if (!b) return;
+    b.dataset.kind = 'backups';
+    $('subT').textContent = 'Chat Backups & Export';
+    b.innerHTML = `
+      <div class="card" style="padding:14px">
+        <b>Backup Everything</b>
+        <div class="muted" style="font-size:12px;margin-top:4px">${chats.length} chats · ${projects.length} projects · Memory &amp; Notes</div>
+        <button type="button" class="bigbtn" id="bkExportBtn" style="margin-top:10px">Export Backup (.json)</button>
+      </div>
+      <div class="sec">Restore from Backup JSON</div>
+      <div class="card" style="padding:12px">
+        <input type="file" id="bkFileIn" accept=".json,application/json" style="width:100%;margin-bottom:8px">
+        <textarea class="fld" id="bkPasteIn" rows="4" placeholder="Or paste backup JSON…"></textarea>
+        <button type="button" class="bigbtn ghost" id="bkImportBtn" style="margin-top:8px">Restore Backup</button>
+      </div>`;
+    $('bkExportBtn').onclick = async () => {
+      const jsonStr = JSON.stringify(buildFullBackupPayload(), null, 2);
+      const fname = 'echoo-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+      const path = await N.saveBlob(new Blob([jsonStr], { type: 'application/json' }), fname, 'application/json');
+      toast(path ? ('Backup saved: ' + path) : 'Backup exported');
+    };
+    const applyRestore = (raw) => {
+      try {
+        const data = JSON.parse(raw);
+        if (Array.isArray(data.chats)) { chats = data.chats; save.chats(); }
+        if (Array.isArray(data.projects)) { projects = data.projects; save.projects(); }
+        if (data.agentSecurity) LS.set('agentSecurity', data.agentSecurity);
+        if (Array.isArray(data.globalContext)) LS.set('agGlobalContext', data.globalContext);
+        if (data.agentMemory) LS.set('agMemoryCfg', data.agentMemory);
+        if (Array.isArray(data.slashCommands)) LS.set('agSlashCmds', data.slashCommands);
+        if (Array.isArray(data.notes)) LS.set('agNotes', data.notes);
+        if (Array.isArray(data.skills)) LS.set('agSkills', data.skills);
+        renderHistory();
+        toast('Backup restored');
+      } catch (e) {
+        toast('Invalid backup JSON');
+      }
+    };
+    $('bkFileIn').onchange = e => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      const fr = new FileReader();
+      fr.onload = () => { if ($('bkPasteIn')) $('bkPasteIn').value = String(fr.result || ''); };
+      fr.readAsText(f);
+    };
+    $('bkImportBtn').onclick = () => {
+      const raw = ($('bkPasteIn')?.value || '').trim();
+      if (!raw) return toast('Choose or paste backup JSON first');
+      applyRestore(raw);
+    };
+    openPage($('pgSub'));
+  };
+
+  function setupPromptNavigator() {
+    if ($('promptNavFab')) return;
+    const fab = document.createElement('div');
+    fab.id = 'promptNavFab';
+    fab.className = 'prompt-nav-fab';
+    fab.innerHTML = `<button type="button" class="pnav-pill" id="pnavListBtn">↑↓</button><button type="button" class="pnav-pill" id="pnavBotBtn">↓</button>`;
+    document.body.appendChild(fab);
+    const ws = $('workspace');
+    const syncFab = () => {
+      const inMain = (!Array.isArray(pages) || !pages.length) && !($('liveScreen')?.classList.contains('active'));
+      const inChat = inMain && $('messages') && $('messages').style.display !== 'none';
+      if (!inChat || !ws || !cur || !(cur.msgs || []).length) {
+        fab.classList.remove('show');
+        return;
+      }
+      const dist = ws.scrollHeight - ws.scrollTop - ws.clientHeight;
+      const hasMany = (cur.msgs || []).length >= 4;
+      fab.classList.toggle('show', dist > 180 || hasMany);
+    };
+    if (ws) ws.addEventListener('scroll', syncFab, { passive: true });
+    if (typeof MutationObserver === 'function' && $('messages')) {
+      new MutationObserver(syncFab).observe($('messages'), { childList: true, attributes: true, attributeFilter: ['style'] });
+    }
+    $('pnavBotBtn').onclick = () => { if (ws) ws.scrollTop = ws.scrollHeight; };
+    $('pnavListBtn').onclick = () => {
+      const prompts = [];
+      document.querySelectorAll('#messages .msg.user').forEach((el, idx) => {
+        prompts.push({ idx, el, text: (el.textContent || '').trim().slice(0, 70) });
+      });
+      if (!prompts.length) return toast('No prompts yet');
+      openSheet(`<h4>Jump to Prompt</h4><div class="card" style="padding:0;max-height:50vh;overflow:auto">${prompts.map((p, i) => `<button type="button" class="row" data-pjump="${i}"><b>${i + 1}.</b><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.text || 'Prompt')}</span></button>`).join('')}</div>`, s => {
+        s.querySelectorAll('[data-pjump]').forEach(btn => btn.onclick = () => {
+          const item = prompts[+btn.dataset.pjump];
+          closeSheet();
+          if (item && item.el) item.el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+      });
+    };
+    window._syncPromptNav = syncFab;
+  }
+  setupPromptNavigator();
+
   renderAgent = function () {
     const r = tasks.find(t => t.status === 'running'), w = tasks.find(t => t.status === 'waiting');
-    const sub = r ? `Running "${r.title}"` : (w ? `Waiting on "${w.title}"` : 'Idle · Ready');
+    const sub = r ? `Running "${r.title}"` : (w ? `Waiting on "${w.title}"` : 'Idle');
     const st = N.getPermissions();
     const sec = getAgentSecurity();
     const cps = N.isAndroid() ? (N.getCheckpoints() || []).length : 0;
@@ -6703,32 +7263,42 @@ openProject = function(id) {
     const gcCount = getGlobalContextEntries().filter(x => x && x.enabled !== false).length;
     const memCfg = getAgentMemoryCfg();
     const slashCount = getSlashCommands().length;
+    const notesCount = getNotesList().length;
+    const skillsCount = getAgentSkills().filter(x => x && x.enabled !== false).length;
+    const srvCount = N.isAndroid() ? N.listServers().filter(s => s.running).length : 0;
+    const vaultCount = (getVaultState().secrets || []).length;
     const fishCfg = N.getFishConfig ? N.getFishConfig() : {};
     const tile = (g, ic, name, desc, sub2) => `<button class="tile" data-go="${g}"><svg viewBox="0 0 24 24">${ic}</svg><div><b>${name}</b><small>${desc}</small></div><span class="sub">${sub2 || ''}</span></button>`;
     $('agentBody').innerHTML = `
-      <div class="sec">Workspace &amp; AntiGem Environment</div>
-      ${tile('workspace', '<path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>', 'Workspace Explorer (/sdcard/Echoo)', st.usingPublicFolder ? 'Browse, edit, install & share files' : 'Tap to grant Storage for /sdcard/Echoo', st.usingPublicFolder ? 'Public' : 'Setup')}
-      ${tile('terminal', '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3M13 15h4"/>', 'Terminal', 'Android shell inside Echoo workspace', '')}
-      ${tile('checkpoints', '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>', 'File Checkpoints', 'Auto backups & rollback before AI edits', cps || '')}
-      ${tile('tools', '<path d="M14.5 6.5a4 4 0 0 0 5 5L11 20l-3-3 8.5-8.5a4 4 0 0 0-1-5z"/>', 'CLI Tools & Capabilities', 'Real device tool probe & built-in tools', '')}
+      <div class="sec">Workspace &amp; E-Shell</div>
+      ${tile('workspace', '<path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>', 'Workspace (/sdcard/Echoo)', st.usingPublicFolder ? 'Browse & edit files' : 'Grant storage access', st.usingPublicFolder ? 'Public' : 'Setup')}
+      ${tile('terminal', '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3M13 15h4"/>', 'Echoo Shell (E-Shell)', 'Android shell & env runner', '')}
+      ${tile('servers', '<rect x="2" y="4" width="20" height="7" rx="2"/><rect x="2" y="13" width="20" height="7" rx="2"/>', 'Local Servers', 'Background HTTP & dev servers', srvCount || '')}
+      ${tile('browser', '<circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13 13 0 0 1 0 18"/>', 'Echoo Browser', 'Built-in WebView + DevTools', '')}
+      ${tile('checkpoints', '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>', 'File Checkpoints', 'Rollback snapshots', cps || '')}
+      ${tile('tools', '<path d="M14.5 6.5a4 4 0 0 0 5 5L11 20l-3-3 8.5-8.5a4 4 0 0 0-1-5z"/>', 'CLI Tools', 'Device binary capabilities', '')}
 
       <div class="sec">AntiGem Features &amp; Agent Settings</div>
-      ${tile('globalctx', '<circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 6 0c0 2-3 2-3 4M12 17h.01"/>', 'Global Context', 'Built-in Android context & persistent prompt entries', gcCount || '')}
-      ${tile('memory', '<path d="M12 2a4 4 0 0 1 4 4v1a3 3 0 0 1 2 5 3 3 0 0 1-1 5v1a4 4 0 0 1-8 0v-1a3 3 0 0 1-1-5 3 3 0 0 1 2-5V6a4 4 0 0 1 4-4Z"/>', 'Agent Memory', 'Persistent facts & MEMORY.md workspace sync', memCfg.enabled !== false ? (memCfg.items.length || 'On') : 'Off')}
-      ${tile('slashcmds', '<path d="M7 20 17 4M4 9h4M16 15h4"/>', 'Custom Slash Commands', '/fix, /explain, /apk, /voice & $ARGUMENTS macros', slashCount || '')}
-      ${tile('chatalerts', '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/>', 'Chat Alerts, Haptics & Stats', 'Vibrate on needs-you, stats pill & auto-read aloud', sec.vibrateNeedsYou !== false ? 'Buzz On' : 'Off')}
-      ${tile('voice', '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/>', 'Instant Voice & Call Speed', 'Streaming first-word PCM audio, speed & language', (fishCfg.speed || 1) + 'x')}
+      ${tile('globalctx', '<circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 6 0c0 2-3 2-3 4M12 17h.01"/>', 'Global Context', 'Persistent prompt instructions', gcCount || '')}
+      ${tile('memory', '<path d="M12 2a4 4 0 0 1 4 4v1a3 3 0 0 1 2 5 3 3 0 0 1-1 5v1a4 4 0 0 1-8 0v-1a3 3 0 0 1-1-5 3 3 0 0 1 2-5V6a4 4 0 0 1 4-4Z"/>', 'Agent Memory', 'Saved facts & MEMORY.md', memCfg.enabled !== false ? (memCfg.items.length || 'On') : 'Off')}
+      ${tile('notes', '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/>', 'Notes', 'Markdown workspace notes', notesCount || '')}
+      ${tile('slashcmds', '<path d="M7 20 17 4M4 9h4M16 15h4"/>', 'Slash Commands', '/fix, /explain, /apk & macros', slashCount || '')}
+      ${tile('skills', '<path d="m12 2 3 7h7l-5.5 4.2 2 6.8L12 16l-6.5 4 2-6.8L2 9h7z"/>', 'Agent Skills', 'Playbooks & SKILL.md rules', skillsCount || '')}
+      ${tile('vault', '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>', 'Private Vault & Keys', 'PIN-locked secrets & shell env', vaultCount || '')}
+      ${tile('chatalerts', '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/>', 'Alerts, Haptics & Stats', 'Buzz, token pill & auto-read', sec.vibrateNeedsYou !== false ? 'Buzz On' : 'Off')}
+      ${tile('voice', '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/>', 'Instant Voice & Speed', 'PCM streaming, speed & language', (fishCfg.speed || 1) + 'x')}
+      ${tile('backups', '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>', 'Chat Backups', 'Export & restore JSON', chats.length || '')}
 
-      <div class="sec">Antigravity Controls &amp; Extensions</div>
-      ${tile('perms', '<path d="M12 3 5 6v6c0 4 3 7 7 9 4-2 7-5 7-9V6z"/>', 'Permissions Checklist', 'All-Files Storage, APK Install, Mic, Notif', (st.storage && st.installApk) ? 'Ready' : 'Action')}
-      ${tile('security', '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>', 'Security, Presets & Rules', 'Default, Full Workspace, Turbo & deny rules', sec.preset || (sec.approvalMode === 'read_only' ? 'Safe' : 'Auto'))}
-      ${tile('byom', '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4"/>', 'Custom API Models (BYOM)', 'Add OpenAI / Groq / OpenRouter keys', byomCount || '')}
-      ${tile('mcp', '<circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13 13 0 0 1 0 18"/>', 'MCP & Localhost Preview', 'Test local server URLs & MCP links', '')}
-      ${tile('diag', '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>', 'Diagnostics & Account', 'Antigravity 2.39.0 health & quotas', '')}
-      <div class="sec">Agent Tasks &amp; Live Voice</div>
-      ${tile('tasks', '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8 12 3 3 5-6"/>', 'Tasks', 'Plan, run and verify work', tasks.length || '')}
-      ${tile('autos', '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>', 'Automations', 'Repeat tasks on a schedule', autos.length || '')}
-      ${tile('planning', '<path d="M4 6h10M4 12h16M4 18h7"/>', 'Planning', 'Plan a project, then make it a task', '')}
+      <div class="sec">Antigravity Controls</div>
+      ${tile('perms', '<path d="M12 3 5 6v6c0 4 3 7 7 9 4-2 7-5 7-9V6z"/>', 'Permissions', 'Storage, APK install & mic', (st.storage && st.installApk) ? 'Ready' : 'Action')}
+      ${tile('security', '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>', 'Security & Presets', 'Approval mode & deny rules', sec.preset || 'Auto')}
+      ${tile('byom', '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82"/>', 'Custom API (BYOM)', 'OpenAI / Groq / OpenRouter', byomCount || '')}
+      ${tile('mcp', '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>', 'MCP & Localhost', 'MCP URL & web test', '')}
+      ${tile('diag', '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>', 'Diagnostics', 'Auth, project & quotas', '')}
+      <div class="sec">Agent Workflows</div>
+      ${tile('tasks', '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8 12 3 3 5-6"/>', 'Tasks', 'Run & verify work', tasks.length || '')}
+      ${tile('autos', '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>', 'Automations', 'Scheduled runs', autos.length || '')}
+      ${tile('planning', '<path d="M4 6h10M4 12h16M4 18h7"/>', 'Planning', 'Plan project tasks', '')}
       ${tile('live', '<circle cx="12" cy="12" r="3"/><path d="M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/>', 'Live agent', sub, r ? '● live' : '')}`;
     $('agentBody').querySelectorAll('[data-go]').forEach(b => b.onclick = () => goAgent(b.dataset.go));
     $('agentSub').textContent = r ? 'Running' : (!st.storage ? 'Setup' : 'Ready');
@@ -6737,20 +7307,26 @@ openProject = function(id) {
   goAgent = function (g) {
     const map = {
       workspace: () => { window.renderWorkspaceExplorer(''); openPage($('pgSub')); },
+      terminal: openTerminal,
+      servers: window.openServersManager,
+      browser: window.openEchooBrowserLaunch,
       checkpoints: window.openCheckpointsManager,
       security: window.openAgentSecurityPage,
       globalctx: window.openGlobalContextPage,
       memory: window.openAgentMemoryPage,
+      notes: window.openNotesPage,
       slashcmds: window.openSlashCommandsPage,
+      skills: window.openAgentSkillsPage,
+      vault: window.openPrivateVaultPage,
       chatalerts: window.openChatAlertsPage,
       voice: () => openSub('voice'),
+      backups: window.openChatBackupsPage,
       byom: window.openCustomApiManager,
       mcp: window.openMcpAndWebPage,
       diag: window.openAgentDiagnostics,
       tasks: () => openTasks(),
       autos: () => openAutos(),
       tools: openTools,
-      terminal: openTerminal,
       perms: openPerms,
       planning: () => openPlanning(),
       live: openLive

@@ -25,6 +25,7 @@ import com.echoo.app.auth.AntigravityAuthStore
 import com.echoo.app.auth.GoogleOAuthManager
 import com.echoo.app.nativefeatures.AgentToolExecutor
 import com.echoo.app.nativefeatures.AndroidSystemHelper
+import com.echoo.app.nativefeatures.EchooInAppBrowser
 import com.echoo.app.nativefeatures.LocalShellRunner
 import com.echoo.app.nativefeatures.NativeVoiceController
 import kotlinx.coroutines.CoroutineScope
@@ -71,7 +72,8 @@ class EchooAndroidBridge(
     private val cloudCode = AntigravityCloudCodeService()
     private val fishAudio = FishAudioTtsService(appContext)
     private val shellRunner = LocalShellRunner(appContext)
-    private val toolExecutor = AgentToolExecutor(appContext, shellRunner)
+    private val inAppBrowser = (context as? android.app.Activity)?.let { EchooInAppBrowser(it) }
+    private val toolExecutor = AgentToolExecutor(appContext, shellRunner, inAppBrowser)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val tokenMutex = Mutex()
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -1340,6 +1342,34 @@ class EchooAndroidBridge(
         return AndroidSystemHelper.saveBase64ToDownloads(appContext, filename, mimeType, base64Data) ?: ""
     }
 
+    @JavascriptInterface
+    fun openInAppBrowser(target: String, title: String) {
+        val browser = inAppBrowser
+        if (browser != null) {
+            browser.open(target, title.ifBlank { "Echoo Browser" })
+        } else {
+            val u = if (target.startsWith("http://", true) || target.startsWith("https://", true)) target else ""
+            if (u.isNotBlank()) openExternalUrl(u)
+        }
+    }
+
+    @JavascriptInterface
+    fun startBackgroundServer(name: String, command: String): String =
+        shellRunner.startBackgroundServer(name, command, "1").toString()
+
+    @JavascriptInterface
+    fun stopBackgroundServer(id: String): String =
+        shellRunner.stopBackgroundServer(id).toString()
+
+    @JavascriptInterface
+    fun listBackgroundServersJson(): String =
+        shellRunner.listBackgroundServersJson()
+
+    @JavascriptInterface
+    fun setVaultEnvJson(envJson: String) {
+        shellRunner.setVaultEnvJson(envJson)
+    }
+
     fun onHostResume() {
         pushAuthState()
         emitToJs("onPermissionUpdated", AndroidSystemHelper.getPermissionsStatusJson(appContext))
@@ -1350,6 +1380,8 @@ class EchooAndroidBridge(
         oauthManager.stopLocalCallbackServer()
         fishAudio.destroy()
         voiceController.destroy()
+        shellRunner.stopAllServers()
+        inAppBrowser?.destroy()
         activeCalls.values.forEach { runCatching { it.cancel() } }
         activeCalls.clear()
     }
