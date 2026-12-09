@@ -99,7 +99,7 @@ class NativeVoiceController(
                     ttsReady = status == TextToSpeech.SUCCESS
                     if (ttsReady) {
                         configureTtsListener()
-                        tts?.language = parseLocale(language)
+                        selectBestTtsLocale(tts, language)
                         val pending = pendingSpeakText
                         pendingSpeakText = null
                         if (!pending.isNullOrBlank()) {
@@ -113,8 +113,19 @@ class NativeVoiceController(
             } else if (!ttsReady) {
                 pendingSpeakText = clean
             } else {
-                engine.language = parseLocale(language)
+                selectBestTtsLocale(engine, language)
                 speakChunked(clean, utteranceId)
+            }
+        }
+    }
+
+    private fun selectBestTtsLocale(engine: TextToSpeech?, lang: String) {
+        if (engine == null) return
+        val candidates = listOf(parseLocale(lang), Locale.ENGLISH, Locale.getDefault())
+        for (loc in candidates) {
+            val res = runCatching { engine.setLanguage(loc) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
+            if (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED) {
+                return
             }
         }
     }
@@ -141,20 +152,20 @@ class NativeVoiceController(
     }
 
     private fun beginListening() {
-        if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
-            sttActive = false
-            emitEvent("sttError", JSONObject().put("message", "Google speech service not available on this device"))
-            return
-        }
         destroyRecognizer()
         try {
-            recognizer = SpeechRecognizer.createSpeechRecognizer(appContext).apply {
-                setRecognitionListener(recognitionListener)
-            }
+            val sr = SpeechRecognizer.createSpeechRecognizer(appContext)
+            sr.setRecognitionListener(recognitionListener)
+            recognizer = sr
             listenOnce()
         } catch (e: Exception) {
             sttActive = false
-            emitEvent("sttError", JSONObject().put("message", e.message ?: "Speech init failed"))
+            val msg = if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
+                "Google speech recognition service unavailable on this device"
+            } else {
+                e.message ?: "Speech init failed"
+            }
+            emitEvent("sttError", JSONObject().put("message", msg))
         }
     }
 

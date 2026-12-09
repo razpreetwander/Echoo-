@@ -459,6 +459,11 @@ body,button,input,textarea,select{font-family:var(--font)}
 #toast{z-index:10050}
 
 /* Scrollable model menu keeping #quotaMenuBox pinned & readable */
+#modelWrap{max-width:56vw;min-width:0;flex:0 1 auto}
+#modelBtn{max-width:100%;min-width:0;padding:5px 9px}
+#modelName{display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:100%;font-size:13.5px}
+#modelName b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+#chatTitle{min-width:0;max-width:none;flex:1 1 0;overflow:hidden;margin-left:2px}
 #modelMenu{max-height:min(74dvh,520px);overflow-y:auto;overscroll-behavior:contain;min-width:290px}
 #modelListInner{display:flex;flex-direction:column;gap:2px}
 #modelHeadBar{display:flex;align-items:center;gap:8px;padding:6px 10px 8px;border-bottom:1px solid var(--line);margin-bottom:4px;font-size:12px}
@@ -572,9 +577,10 @@ body,button,input,textarea,select{font-family:var(--font)}
 .voice-badge{font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:999px;background:var(--soft);color:var(--muted);flex-shrink:0}
 
 /* Top/Bottom Model Button Quota Pill */
-.mpill-q{display:inline-flex;align-items:center;padding:1px 6px;border-radius:999px;font-size:11px;font-weight:700;margin-left:6px;background:rgba(34,197,94,.18);color:#22c55e;vertical-align:middle}
+.mpill-q{display:inline-flex;align-items:center;padding:1px 5px;border-radius:999px;font-size:10.5px;font-weight:700;margin-left:3px;flex-shrink:0;background:rgba(34,197,94,.18);color:#22c55e;vertical-align:middle}
 .mpill-q.warn{background:rgba(245,158,11,.2);color:#f59e0b}
 .mpill-q.low{background:rgba(239,68,68,.2);color:#ef4444}
+.md-answer a{color:var(--blue);text-decoration:underline;text-underline-offset:2px;word-break:break-word;cursor:pointer}
 
 /* Borderless Full-Width Agent Timeline (matches screenshots) */
 .msg.assistant{max-width:100%;width:100%;padding:2px 2px 8px;border-radius:0;background:transparent!important;border:0!important;box-shadow:none!important}
@@ -907,6 +913,14 @@ html:not([data-theme="dark"]) .ag-err-card{color:#991b1b;background:rgba(239,68,
   const pendingFishStatus = new Map();
   let sttHandlers = null;
   let ttsDoneCallback = null;
+  let ttsWatchdogTimer = null;
+
+  function clearTtsWatchdog() {
+    if (ttsWatchdogTimer) {
+      clearTimeout(ttsWatchdogTimer);
+      ttsWatchdogTimer = null;
+    }
+  }
 
   let cachedAuthState = {
     isLoggedIn: false,
@@ -1051,6 +1065,7 @@ html:not([data-theme="dark"]) .ag-err-card{color:#991b1b;background:rgba(239,68,
     },
 
     ttsDone(jsonStr) {
+      clearTtsWatchdog();
       const cb = ttsDoneCallback;
       ttsDoneCallback = null;
       cb && cb(parseJsonSafe(jsonStr, {}));
@@ -1108,8 +1123,8 @@ html:not([data-theme="dark"]) .ag-err-card{color:#991b1b;background:rgba(239,68,
     },
 
     onModelsChange(cb) {
-      modelsListeners.add(cb);
-      return () => modelsListeners.delete(cb);
+      modelListeners.add(cb);
+      return () => modelListeners.delete(cb);
     },
 
     onPermissionsChange(cb) {
@@ -1267,19 +1282,33 @@ html:not([data-theme="dark"]) .ag-err-card{color:#991b1b;background:rgba(239,68,
     },
 
     speak(text, language = 'en-IN', onDone) {
+      clearTtsWatchdog();
       const prevCb = ttsDoneCallback;
       ttsDoneCallback = typeof onDone === 'function' ? onDone : null;
       if (prevCb) {
         try { prevCb({ cancelled: true }); } catch (e) {}
       }
       if (hasBridge()) {
-        global.AndroidBridge.speakText(String(text || ''), language);
+        const clean = String(text || '');
+        const waitMs = Math.max(12000, Math.min(60000, clean.length * 160));
+        if (ttsDoneCallback) {
+          ttsWatchdogTimer = setTimeout(() => {
+            ttsWatchdogTimer = null;
+            const cb = ttsDoneCallback;
+            ttsDoneCallback = null;
+            if (cb) {
+              try { cb({ timeout: true }); } catch (e) {}
+            }
+          }, waitMs);
+        }
+        global.AndroidBridge.speakText(clean, language);
         return true;
       }
       return false;
     },
 
     stopSpeak() {
+      clearTtsWatchdog();
       const cb = ttsDoneCallback;
       ttsDoneCallback = null;
       if (hasBridge()) {
@@ -3518,17 +3547,38 @@ openProject = function(id) {
   }
 
   function formatInlineMd(text) {
-    return esc(text)
-      .replace(/\[([^\]]+)\]\((file:\/\/[^\s)]+|\/(?:sdcard|storage|data)[^\s)]+|https?:\/\/[^\s)]+)\)/g, (_, lbl, href) => {
+    const links = [];
+    const stash = html => {
+      const id = '@@LNK' + links.length + '@@';
+      links.push(html);
+      return id;
+    };
+    let s = esc(text).replace(
+      /\[([^\]]+)\]\((file:\/\/[^\s)]+|\/(?:sdcard|storage|data)[^\s)]+|https?:\/\/[^\s)]+)\)/g,
+      (_, lbl, href) => {
         if (href.startsWith('http://') || href.startsWith('https://')) {
-          return `<a href="${href}" target="_blank" rel="noopener" data-ext="${href}">${lbl}</a>`;
+          return stash(`<a href="${href}" target="_blank" rel="noopener" data-ext="${href}">${lbl}</a>`);
         }
         const fpath = href.replace(/^file:\/\//, '');
-        return `<a href="#" class="md-file-link" data-file-path="${fpath}">${lbl}</a>`;
-      })
+        return stash(`<a href="#" class="md-file-link" data-file-path="${fpath}">${lbl}</a>`);
+      }
+    );
+    s = s.replace(/\bhttps?:\/\/[^\s<>"']+/g, rawUrl => {
+      let url = rawUrl;
+      let tail = '';
+      while (/[.,;:!?)]$/.test(url)) {
+        if (url.endsWith(')') && (url.match(/\(/g) || []).length >= (url.match(/\)/g) || []).length) break;
+        tail = url.slice(-1) + tail;
+        url = url.slice(0, -1);
+      }
+      if (!/^https?:\/\/\S+/.test(url)) return rawUrl;
+      return stash(`<a href="${url}" target="_blank" rel="noopener" data-ext="${url}">${url}</a>`) + tail;
+    });
+    s = s
       .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
       .replace(/~~([^~]+)~~/g, '<del>$1</del>')
       .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+    return s.replace(/@@LNK(\d+)@@/g, (_, idx) => links[+idx] || '');
   }
 
   window.renderMarkdown = function (raw) {
@@ -4100,8 +4150,9 @@ openProject = function(id) {
       if (!active.isCustomApi) N.setSelectedModel(curModel);
     }
     const auth = N.getAuthState();
+    const compactTier = t => ({ Minimal: 'Min', Medium: 'Med', 'Extra High': 'XHigh' }[t] || t);
     const label = active
-      ? (active.tierLabel && active.baseName ? `${active.baseName} (${active.tierLabel})` : active.name)
+      ? (active.tierLabel && active.baseName ? `${active.baseName} (${compactTier(active.tierLabel)})` : active.name)
       : (auth.isLoggedIn ? 'Syncing models…' : 'Sign in to Antigravity');
     if ($('modelName')) {
       let pillHtml = '';
@@ -4333,16 +4384,29 @@ openProject = function(id) {
     };
   };
 
+  let lastAutoVerifyKey = '';
   N.onAuthChange(() => {
     paintProfile();
     renderModelDropdown();
     renderQuotaBox();
     if (typeof window.syncChatPermBanner === 'function') window.syncChatPermBanner();
+    const a = N.getAuthState();
     const sheet = $('sheet');
     if (sheet && sheet.classList.contains('show') && sheet.dataset.agAuth === '1') {
       renderAuthSheetContent(sheet);
     }
-    if (N.getAuthState().isLoggedIn && (N.getCachedModels().models || []).length === 0) {
+    if (a.isLoggedIn && (a.authStep === 'needs_verification' || !!a.validationUrl) && a.authStep !== 'ready') {
+      const vKey = a.validationUrl || (a.email ? ('verify:' + a.email) : 'verify');
+      if (lastAutoVerifyKey !== vKey) {
+        lastAutoVerifyKey = vKey;
+        if (!sheet || !sheet.classList.contains('show')) {
+          openAntigravityAuthSheet();
+        }
+      }
+    } else if (!a.isLoggedIn || a.authStep === 'ready') {
+      lastAutoVerifyKey = '';
+    }
+    if (a.isLoggedIn && (N.getCachedModels().models || []).length === 0) {
       N.fetchModels(false);
     }
   });
@@ -5263,16 +5327,23 @@ openProject = function(id) {
       onFinal(d) {
         const s = (d.text || '').trim();
         if (!live.on) return;
-        if (!s) { if (!live.muted && !live.busy) setTimeout(listen, 300); return; }
+        if (!s) { if (!live.muted && !live.busy) setTimeout(listen, 900); return; }
         $('liveCaption').textContent = 'You: ' + s;
         reply(s);
       },
       onStopped() {
-        if (live.on && !live.muted && !live.busy) setTimeout(listen, 350);
+        if (live.on && !live.muted && !live.busy) setTimeout(listen, 900);
       },
       onError(d) {
         if (!live.on) return;
-        $('liveStatus').textContent = (d && d.message) || 'Tap mute or type below';
+        const msg = (d && d.message) || '';
+        const transient = /no match|didn't catch|timeout|busy/i.test(msg) || (d && (d.code === 6 || d.code === 7 || d.code === 8));
+        if (transient && !live.muted && !live.busy) {
+          $('liveStatus').textContent = 'Listening again…';
+          setTimeout(listen, 1400);
+          return;
+        }
+        $('liveStatus').textContent = msg || 'Tap mute or type below';
       }
     });
   };

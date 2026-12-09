@@ -787,8 +787,18 @@ class AntigravityCloudCodeService(
         endpointUrl: String?
     ): QuotaSyncResult {
         var scopeMissing = false
+        var bestResult = QuotaSyncResult()
+
+        fun isBetterQuota(cand: QuotaSyncResult, cur: QuotaSyncResult): Boolean {
+            if (cand.groups.isEmpty() && cand.modelQuotasById.isEmpty()) return false
+            if (cur.groups.isEmpty()) return true
+            val candMin = cand.groups.minOfOrNull { it.remainingPercent ?: 100 } ?: 100
+            val curMin = cur.groups.minOfOrNull { it.remainingPercent ?: 100 } ?: 100
+            if (candMin < curMin) return true
+            return cand.groups.size > cur.groups.size && candMin <= curMin
+        }
+
         // 1. Primary source: GET https://aicode.googleapis.com/v1alpha:fetchQuotaStatus
-        // This endpoint powers Hub/Agy's exact 5h / 7d remaining fractions (e.g. 20.5% / 55.0%).
         try {
             val request = Request.Builder()
                 .url("$ENDPOINT_AICODE/v1alpha:fetchQuotaStatus")
@@ -810,9 +820,7 @@ class AntigravityCloudCodeService(
                         if (inBand.reason.contains("SCOPE", ignoreCase = true)) scopeMissing = true
                     } ?: run {
                         val parsed = parseAICodeQuotaStatusJson(text)
-                        if (parsed.groups.isNotEmpty() || parsed.modelQuotasById.isNotEmpty()) {
-                            return parsed
-                        }
+                        if (isBetterQuota(parsed, bestResult)) bestResult = parsed
                     }
                 }
             }
@@ -820,62 +828,49 @@ class AntigravityCloudCodeService(
             Log.w(TAG, "aicode fetchQuotaStatus failed: ${e.message}")
         }
 
-        // 2. Fallback: POST /v1internal:retrieveUserQuotaSummary on daily/prod
-        val proj = projectId?.trim().orEmpty()
-        val bodyJson = if (isValidRealProjectId(proj)) """{"project":"$proj"}""" else "{}"
-        for (endpoint in orderedCloudEndpoints(endpointUrl)) {
-            try {
-                val request = Request.Builder()
-                    .url("$endpoint/v1internal:retrieveUserQuotaSummary")
-                    .headers(getBaseHeaders(token))
-                    .post(bodyJson.toRequestBody("application/json".toMediaType()))
-                    .build()
+        // 2. Also query POST /v1internal:retrieveUserQuotaSummary when groups are empty or all 100%
+        val needsV1InternalCheck = bestResult.groups.isEmpty() ||
+            bestResult.groups.all { (it.remainingPercent ?: 100) >= 100 }
+        if (needsV1InternalCheck) {
+            val proj = projectId?.trim().orEmpty()
+            val bodyJson = if (isValidRealProjectId(proj)) """{"project":"$proj"}""" else "{}"
+            for (endpoint in orderedCloudEndpoints(endpointUrl)) {
+                try {
+                    val request = Request.Builder()
+                        .url("$endpoint/v1internal:retrieveUserQuotaSummary")
+                        .headers(getBaseHeaders(token))
+                        .post(bodyJson.toRequestBody("application/json".toMediaType()))
+                        .build()
 
-                client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) return@use
-                    val text = response.body?.string().orEmpty()
-                    if (text.isBlank()) return@use
-                    val parsed = json.decodeFromString<QuotaSummaryResponse>(text)
-                    val mapped = parsed.groups.mapNotNull { group ->
-                        if (group.groupId.isBlank() || group.buckets.isEmpty()) return@mapNotNull null
-                        var fiveHour: QuotaBucketItem? = null
-                        var weekly: QuotaBucketItem? = null
-                        for (bucket in group.buckets) {
-                            val reset = bucket.resetTime
-                            val frac = bucket.remainingFraction ?: if (!reset.isNullOrBlank()) 0f else continue
-                            val item = buildQuotaBucketItem(
-                                winRaw = bucket.refreshWindowLabel ?: bucket.window ?: bucket.bucketId,
-                                frac = frac,
-                                reset = reset
-                            )
-                            if (item.window == "5h") fiveHour = item
-                            else if (item.window == "weekly") weekly = item
+                    client.newCall(request).execute().use { response ->
+                        if (!response.isSuccessful) return@use
+                        val text = response.body?.string().orEmpty()
+                        if (text.isBlank() || checkInBandError(text) != null) return@use
+                        val parsed = parseAICodeQuotaStatusJson(text)
+                        if (isBetterQuota(parsed, bestResult)) {
+                            bestResult = parsed
                         }
-                        if (fiveHour == null && weekly == null) return@mapNotNull null
-                        val effectivePct = listOfNotNull(fiveHour?.remainingPercent, weekly?.remainingPercent).minOrNull()
-                        QuotaGroupItem(
-                            groupId = normalizeQuotaGroupKey(group.groupId),
-                            label = formatQuotaGroupLabel(group.groupId),
-                            fiveHour = fiveHour,
-                            weekly = weekly,
-                            remainingPercent = effectivePct
-                        )
                     }
-                    if (mapped.isNotEmpty()) {
-                        return QuotaSyncResult(groups = mapped, scopeMissing = scopeMissing)
+                    if (bestResult.groups.isNotEmpty() && bestResult.groups.any { (it.remainingPercent ?: 100) < 100 }) {
+                        break
                     }
+                } catch (e: Exception) {
+                    Log.w(TAG, "retrieveUserQuotaSummary failed on $endpoint: ${e.message}")
                 }
-            } catch (e: Exception) {
-                Log.w(TAG, "retrieveUserQuotaSummary failed on $endpoint: ${e.message}")
             }
         }
-        return QuotaSyncResult(scopeMissing = scopeMissing)
+
+        return bestResult.copy(scopeMissing = scopeMissing)
     }
 
     private fun parseAICodeQuotaStatusJson(raw: String): QuotaSyncResult {
         val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return QuotaSyncResult()
+        val respObj = obj.optJSONObject("response")
         val rawGroups = obj.optJSONObject("quotaSummary")?.optJSONArray("groups")
             ?: obj.optJSONObject("quota_summary")?.optJSONArray("groups")
+            ?: respObj?.optJSONObject("quotaSummary")?.optJSONArray("groups")
+            ?: respObj?.optJSONObject("quota_summary")?.optJSONArray("groups")
+            ?: respObj?.optJSONArray("groups")
             ?: obj.optJSONArray("groups")
 
         val groupItems = mutableListOf<QuotaGroupItem>()
@@ -931,13 +926,13 @@ class AntigravityCloudCodeService(
         }
 
         val modelQuotas = LinkedHashMap<String, QuotaBucketItem>()
-        val topBuckets = obj.optJSONArray("buckets")
+        val topBuckets = obj.optJSONArray("buckets") ?: respObj?.optJSONArray("buckets")
         if (topBuckets != null) {
             for (i in 0 until topBuckets.length()) {
                 val b = topBuckets.optJSONObject(i) ?: continue
-                val mObj = b.optJSONObject("model") ?: continue
-                val mid = mObj.optString("modelId").ifBlank { mObj.optString("model_id") }.trim().lowercase()
-                if (mid.isEmpty()) continue
+                val mObj = b.optJSONObject("model")
+                val mid = (mObj?.optString("modelId")?.ifBlank { mObj.optString("model_id") }
+                    ?: b.optString("modelId").ifBlank { b.optString("model_id") }).trim().lowercase()
                 val reset = b.optString("resetTime").ifBlank { b.optString("reset_time") }.ifBlank { null }
                 val frac = when {
                     b.has("remainingFraction") && !b.isNull("remainingFraction") ->
@@ -948,7 +943,32 @@ class AntigravityCloudCodeService(
                     else -> Float.NaN
                 }
                 if (frac.isNaN()) continue
-                modelQuotas[mid] = buildQuotaBucketItem("5h", frac, reset)
+                val winLbl = b.optString("refreshWindowLabel")
+                    .ifBlank { b.optString("window") }
+                    .ifBlank { "5h" }
+                val item = buildQuotaBucketItem(winLbl, frac, reset)
+                if (mid.isNotEmpty()) {
+                    modelQuotas[mid] = item
+                    val stem = stripThinkingSuffix(mid)
+                    if (stem.isNotEmpty() && stem !in modelQuotas) {
+                        modelQuotas[stem] = item
+                    }
+                }
+            }
+            if (groupItems.isEmpty() && modelQuotas.isNotEmpty()) {
+                val byFam = modelQuotas.entries.groupBy { (k, _) ->
+                    if (k.contains("claude") || k.contains("gpt") || k.contains("opus") || k.contains("sonnet")) "claude_gpt" else "gemini"
+                }
+                for ((gKey, entries) in byFam) {
+                    val minItem = entries.minByOrNull { it.value.remainingFraction }?.value ?: continue
+                    groupItems += QuotaGroupItem(
+                        groupId = gKey,
+                        label = formatQuotaGroupLabel(gKey),
+                        fiveHour = if (minItem.window == "weekly") null else minItem,
+                        weekly = if (minItem.window == "weekly") minItem else null,
+                        remainingPercent = minItem.remainingPercent
+                    )
+                }
             }
         }
 
