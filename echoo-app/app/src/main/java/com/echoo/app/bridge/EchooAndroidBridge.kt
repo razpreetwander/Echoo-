@@ -1454,7 +1454,7 @@ class EchooAndroidBridge(
             projectName.takeIf { it.isNotBlank() },
             isGitHub
         )
-        shellRunner.setWorkingDir("1", ws.absolutePath)
+        shellRunner.setSessionWorkingDir("1", ws)
         val diskFiles = JSONArray()
         var count = 0
         runCatching {

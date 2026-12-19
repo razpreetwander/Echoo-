@@ -351,7 +351,7 @@ object EchooBackgroundScheduler {
             .put("message", output.take(300))
     }
 
-    private fun runLocalAutonomousTask(
+    private suspend fun runLocalAutonomousTask(
         context: Context,
         prompt: String,
         projectId: String,
@@ -362,16 +362,19 @@ object EchooBackgroundScheduler {
             val cmd = trimmed.removePrefix("!").removePrefix("sh:").trim()
             val wsDir = AndroidSystemHelper.resolveWorkspaceDir(context, projectId, projectName, false)
             val shell = LocalShellRunner(context)
-            shell.setWorkingDir("sched_$projectId", wsDir.absolutePath)
-            val res = shell.exec(cmd, "sched_$projectId", 60)
+            shell.setSessionWorkingDir("sched_$projectId", wsDir)
+            val res = shell.exec("sched_$projectId", cmd, 60L)
+            val stdout = res.optString("stdout")
+            val stderr = res.optString("stderr")
+            val exitCode = res.optInt("exit_code", -1)
             val txt = buildString {
-                if (res.stdout.isNotBlank()) append(res.stdout)
-                if (res.stderr.isNotBlank()) {
+                if (stdout.isNotBlank()) append(stdout)
+                if (stderr.isNotBlank()) {
                     if (isNotEmpty()) append('\n')
-                    append(res.stderr)
+                    append(stderr)
                 }
-            }.ifBlank { "Exit code: ${res.exitCode}" }
-            return JSONObject().put("ok", res.exitCode == 0).put("output", txt)
+            }.ifBlank { "Exit code: $exitCode" }
+            return JSONObject().put("ok", exitCode == 0).put("output", txt)
         }
 
         val authStore = AntigravityAuthStore(context)
@@ -383,7 +386,7 @@ object EchooBackgroundScheduler {
         var token = authStore.accessToken
         if (token.isBlank() || (authStore.expiresAtMs > 0L && System.currentTimeMillis() >= authStore.expiresAtMs - 60_000L)) {
             if (authStore.refreshToken.isNotBlank()) {
-                val res = kotlinx.coroutines.runBlocking { oauth.refreshToken(authStore.refreshToken) }
+                val res = oauth.refreshToken(authStore.refreshToken)
                 if (res.isSuccess) {
                     val tok = res.getOrThrow()
                     authStore.saveTokens(tok.access_token, tok.refresh_token ?: authStore.refreshToken, tok.expires_in ?: 3600L)
@@ -411,7 +414,7 @@ object EchooBackgroundScheduler {
             onThoughtChunk = {},
             onTextChunk = { textOut.append(it) },
             onCompleted = { res ->
-                if (textOut.isEmpty() && res.text.isNotBlank()) textOut.append(res.text)
+                if (textOut.isEmpty() && res.assistantText.isNotBlank()) textOut.append(res.assistantText)
             },
             refreshTokenOn401 = {
                 if (authStore.refreshToken.isBlank()) null
