@@ -917,6 +917,7 @@ html:not([data-theme="dark"]) .ag-err-card{color:#991b1b;background:rgba(239,68,
   const pendingShells = new Map();
   const pendingFishSearches = new Map();
   const pendingFishStatus = new Map();
+  const pendingAsync = new Map();
   let sttHandlers = null;
   let ttsDoneCallback = null;
   let ttsWatchdogTimer = null;
@@ -1103,11 +1104,42 @@ html:not([data-theme="dark"]) .ag-err-card{color:#991b1b;background:rgba(239,68,
         clearTimeout(entry.timer);
         entry.resolve(res);
       }
+    },
+
+    onNativeAsyncResult(jsonStr) {
+      const env = parseJsonSafe(jsonStr, {});
+      const entry = pendingAsync.get(env.id || '');
+      if (entry) {
+        pendingAsync.delete(env.id || '');
+        clearTimeout(entry.timer);
+        entry.resolve(env.result || { ok: false, message: 'Empty result' });
+      }
     }
   };
 
   function makeId(prefix) {
     return prefix + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+  }
+
+  function callNativeAsync(fnName, timeoutMs, invoker) {
+    if (!hasBridge() || typeof global.AndroidBridge[fnName] !== 'function') {
+      return Promise.resolve({ ok: false, message: 'Android APK required for ' + fnName });
+    }
+    return new Promise(resolve => {
+      const id = makeId('nat');
+      const timer = setTimeout(() => {
+        pendingAsync.delete(id);
+        resolve({ ok: false, message: fnName + ' timed out' });
+      }, timeoutMs || 45000);
+      pendingAsync.set(id, { resolve, timer });
+      try {
+        invoker(id);
+      } catch (e) {
+        pendingAsync.delete(id);
+        clearTimeout(timer);
+        resolve({ ok: false, message: e.message || (fnName + ' failed') });
+      }
+    });
   }
 
   const EchooNative = {
@@ -1625,6 +1657,102 @@ html:not([data-theme="dark"]) .ag-err-card{color:#991b1b;background:rgba(239,68,
       if (hasBridge() && typeof global.AndroidBridge.setVaultEnvJson === 'function') {
         try { global.AndroidBridge.setVaultEnvJson(JSON.stringify(envMap || {})); } catch (e) {}
       }
+    },
+
+    saveComputeConfig(cfg) {
+      if (!hasBridge() || typeof global.AndroidBridge.saveComputeConfigJson !== 'function') return Object.assign({ ok: true }, cfg || {});
+      return parseJsonSafe(global.AndroidBridge.saveComputeConfigJson(JSON.stringify(cfg || {})), { ok: false });
+    },
+
+    getComputeConfig() {
+      if (!hasBridge() || typeof global.AndroidBridge.getComputeConfigJson !== 'function') return { mode: 'local' };
+      return parseJsonSafe(global.AndroidBridge.getComputeConfigJson(), { mode: 'local' });
+    },
+
+    testRemoteMcp(mcpUrl, mcpToken = '') {
+      return callNativeAsync('testRemoteMcpAsync', 25000, id => {
+        global.AndroidBridge.testRemoteMcpAsync(id, String(mcpUrl || ''), String(mcpToken || ''));
+      });
+    },
+
+    bindProjectWorkspace(projectId, projectName, isGitHub) {
+      if (!hasBridge() || typeof global.AndroidBridge.bindProjectWorkspace !== 'function') {
+        return { ok: true, fileCount: 0, files: [], workspacePath: '' };
+      }
+      return parseJsonSafe(global.AndroidBridge.bindProjectWorkspace(String(projectId || 'default'), String(projectName || 'Default'), !!isGitHub), { ok: false });
+    },
+
+    githubPullRepo(repo, branch = '', token = '', projectId = 'default', projectName = '') {
+      return callNativeAsync('githubPullRepoAsync', 60000, id => {
+        global.AndroidBridge.githubPullRepoAsync(id, String(repo || ''), String(branch || ''), String(token || ''), String(projectId || 'default'), String(projectName || ''));
+      });
+    },
+
+    githubPushFiles(repo, branch = 'main', token = '', commitMsg = 'Update via Echoo', files = [], projectId = 'default', projectName = '') {
+      return callNativeAsync('githubPushFilesAsync', 45000, id => {
+        global.AndroidBridge.githubPushFilesAsync(id, String(repo || ''), String(branch || 'main'), String(token || ''), String(commitMsg || ''), JSON.stringify(files || []), String(projectId || 'default'), String(projectName || ''));
+      });
+    },
+
+    githubTriggerBuild(repo, workflow = 'build-echoo-apk.yml', branch = 'main', token = '') {
+      return callNativeAsync('githubTriggerBuildAsync', 30000, id => {
+        global.AndroidBridge.githubTriggerBuildAsync(id, String(repo || ''), String(workflow || 'build-echoo-apk.yml'), String(branch || 'main'), String(token || ''));
+      });
+    },
+
+    githubFetchApk(repo, token = '', runId = '', autoInstall = false) {
+      return callNativeAsync('githubFetchApkAsync', 120000, id => {
+        global.AndroidBridge.githubFetchApkAsync(id, String(repo || ''), String(token || ''), String(runId || ''), !!autoInstall);
+      });
+    },
+
+    scheduleBackgroundJob(job) {
+      if (!hasBridge() || typeof global.AndroidBridge.scheduleBackgroundJobJson !== 'function') return { ok: false };
+      return parseJsonSafe(global.AndroidBridge.scheduleBackgroundJobJson(JSON.stringify(job || {})), { ok: false });
+    },
+
+    listScheduledJobs() {
+      if (!hasBridge() || typeof global.AndroidBridge.listScheduledJobsJson !== 'function') return { jobs: [], missedNotifPermission: false };
+      return parseJsonSafe(global.AndroidBridge.listScheduledJobsJson(), { jobs: [], missedNotifPermission: false });
+    },
+
+    clearMissedNotifFlag() {
+      if (hasBridge() && typeof global.AndroidBridge.clearMissedNotifFlag === 'function') {
+        try { global.AndroidBridge.clearMissedNotifFlag(); } catch (e) {}
+      }
+    },
+
+    runScheduledJobNow(jobId) {
+      return callNativeAsync('runScheduledJobNowAsync', 90000, id => {
+        global.AndroidBridge.runScheduledJobNowAsync(id, String(jobId || ''));
+      });
+    },
+
+    cancelScheduledJob(jobId) {
+      if (!hasBridge() || typeof global.AndroidBridge.cancelScheduledJob !== 'function') return { ok: false };
+      return parseJsonSafe(global.AndroidBridge.cancelScheduledJob(String(jobId || '')), { ok: false });
+    },
+
+    testNtfy(ntfyUrl, topic) {
+      return callNativeAsync('testNtfyNotificationAsync', 20000, id => {
+        global.AndroidBridge.testNtfyNotificationAsync(id, String(ntfyUrl || 'https://ntfy.sh'), String(topic || ''));
+      });
+    },
+
+    saveStateCheckpoint(snapshot, syncToOracle = false) {
+      if (!hasBridge() || typeof global.AndroidBridge.saveStateCheckpointJson !== 'function') return { ok: false };
+      return parseJsonSafe(global.AndroidBridge.saveStateCheckpointJson(JSON.stringify(snapshot || {}), !!syncToOracle), { ok: false });
+    },
+
+    loadStateCheckpoint() {
+      if (!hasBridge() || typeof global.AndroidBridge.loadStateCheckpointJson !== 'function') return {};
+      return parseJsonSafe(global.AndroidBridge.loadStateCheckpointJson(), {});
+    },
+
+    syncStateToOracle(mode = 'push', snapshot = {}) {
+      return callNativeAsync('syncStateToOracleAsync', 30000, id => {
+        global.AndroidBridge.syncStateToOracleAsync(id, String(mode || 'push'), JSON.stringify(snapshot || {}));
+      });
     },
 
     openAppSettings() {
@@ -4786,14 +4914,20 @@ openProject = function(id) {
     const mem = getAgentMemoryCfg();
     const fish = N.getFishConfig ? N.getFishConfig() : {};
     const p = getActiveProject();
+    const nCfg = N.getComputeConfig ? N.getComputeConfig() : {};
+    const effMode = computeCfg ? (computeCfg.mode === 'other' ? 'remote' : computeCfg.mode) : (nCfg.mode || 'local');
     return JSON.stringify({
       userName: userName(),
       theme: P.theme,
       deepThink: !!deep,
-      computeMode: computeCfg ? computeCfg.mode : 'local',
-      githubRepo: computeCfg ? computeCfg.repo : '',
-      githubBranch: computeCfg ? computeCfg.branch : '',
-      activeProject: p ? { id: p.id, name: p.name, repoUrl: p.repoUrl || '', fileCount: (p.files || []).length } : null,
+      computeMode: effMode,
+      mcpUrl: sec.mcpUrl || (computeCfg && computeCfg.otherEndpoint) || nCfg.mcpUrl || '',
+      hasMcpToken: !!(sec.mcpToken || nCfg.hasMcpToken),
+      githubRepo: (computeCfg && computeCfg.ghWorkflowRepo) || (p && p.repoUrl) || nCfg.githubRepo || '',
+      githubBranch: (computeCfg && computeCfg.ghBranch) || (p && p.repoBranch) || nCfg.githubBranch || 'main',
+      githubWorkflow: (computeCfg && computeCfg.ghWorkflowFile) || nCfg.githubWorkflow || 'build-echoo-apk.yml',
+      ntfyTopic: sec.ntfyTopic || nCfg.ntfyTopic || '',
+      activeProject: p ? { id: p.id, name: p.name, repoUrl: p.repoUrl || '', workspacePath: p.workspacePath || '', fileCount: (p.files || []).length } : null,
       fishVoice: fish.voiceName || '',
       fishModel: fish.model || '',
       fishEnabled: fish.enabled !== false,
@@ -4802,8 +4936,7 @@ openProject = function(id) {
       approvalMode: sec.approvalMode || 'auto',
       denyRuleCount: (sec.denyRules || []).length,
       memoryEnabled: mem.enabled !== false,
-      memoryCount: (mem.items || []).length,
-      mcpUrl: sec.mcpUrl || ''
+      memoryCount: (mem.items || []).length
     });
   }
 
@@ -4816,7 +4949,7 @@ openProject = function(id) {
     const parts = [];
     if (sec.builtInContext !== false) {
       parts.push(`Address the user as ${userName()} when natural.`);
-      parts.push(`Active folder: ${p.name}` + (p.repoUrl ? ` (GitHub repo: ${p.repoUrl}, ${p.files.length} files loaded)` : ' (Default local workspace: /sdcard/Echoo when granted)'));
+      parts.push(`Active folder: ${p.name}` + (p.repoUrl ? ` (GitHub repo: ${p.repoUrl}, ${(p.files || []).length} files loaded, workspace: ${p.workspacePath || '/sdcard/Echoo/github'})` : ` (Local workspace: ${p.workspacePath || '/sdcard/Echoo'})`));
       if (p.files && p.files.length && p.id !== 'default') {
         parts.push(`Project files: ${p.files.slice(0, 24).map(f => f.name).join(', ')}`);
       }
@@ -4850,8 +4983,9 @@ openProject = function(id) {
     if (Array.isArray(sec.denyRules) && sec.denyRules.length) {
       parts.push(`Blocked Security Rules (Do NOT invoke): ${sec.denyRules.join(', ')}`);
     }
-    if (sec.mcpUrl && sec.mcpUrl.trim()) {
-      parts.push(`Configured MCP Endpoint: ${sec.mcpUrl.trim()}`);
+    const effMcp = (sec.mcpUrl || (computeCfg && computeCfg.otherEndpoint) || '').trim();
+    if (effMcp) {
+      parts.push(`Configured Remote/MCP Server: ${effMcp}` + (computeCfg && (computeCfg.mode === 'other' || computeCfg.mode === 'remote') ? ' (ACTIVE REMOTE TARGET)' : ''));
     }
     return parts.join('\n\n');
   }
@@ -4869,7 +5003,7 @@ openProject = function(id) {
     }
     const st = N.getPermissions();
     const dismissed = sessionStorage.getItem('echoo.dismissPermBar') === '1';
-    if (st.storage && st.installApk) {
+    if (st.storage && st.notifications && st.installApk) {
       bar.classList.remove('show');
       bar.innerHTML = '';
       return;
@@ -4880,14 +5014,14 @@ openProject = function(id) {
     }
     const missing = [];
     if (!st.storage) missing.push(['storage', 'Storage (/sdcard/Echoo)']);
+    if (!st.notifications) missing.push(['notifications', 'Notifications']);
     if (!st.installApk) missing.push(['install_apk', 'Install APKs']);
+    const first = missing[0];
     bar.classList.add('show');
     bar.innerHTML = `<span style="flex:1;min-width:0"><b>Permissions needed:</b> ${missing.map(x => esc(x[1])).join(' · ')}</span>
-      ${!st.storage ? `<button type="button" class="pill" id="cbGrantStor" style="background:var(--blue);color:#fff;border:0">Grant Storage</button>` : ''}
-      ${st.storage && !st.installApk ? `<button type="button" class="pill" id="cbGrantApk" style="background:var(--blue);color:#fff;border:0">Allow APKs</button>` : ''}
+      <button type="button" class="pill" id="cbGrantNext" style="background:var(--blue);color:#fff;border:0">Grant ${esc(first[1].split(' ')[0])}</button>
       <button type="button" class="pill" id="cbHide" style="padding:4px 8px">✕</button>`;
-    if ($('cbGrantStor')) $('cbGrantStor').onclick = () => N.requestPermission('storage');
-    if ($('cbGrantApk')) $('cbGrantApk').onclick = () => N.requestPermission('install_apk');
+    if ($('cbGrantNext')) $('cbGrantNext').onclick = () => N.requestPermission(first[0]);
     if ($('cbHide')) $('cbHide').onclick = () => {
       sessionStorage.setItem('echoo.dismissPermBar', '1');
       bar.classList.remove('show');
@@ -5187,6 +5321,23 @@ openProject = function(id) {
       else list.unshift(entry);
       LS.set('agNotes', list);
       if (typeof renderAgent === 'function') renderAgent();
+      return;
+    }
+    if (action.type === 'github_synced') {
+      const proj = projects.find(x => x.id === (action.projectId || activeProjId)) || getActiveProject();
+      if (proj && Array.isArray(action.files)) {
+        proj.files = action.files;
+        if (action.branch) proj.repoBranch = action.branch;
+        if (action.workspacePath) proj.workspacePath = action.workspacePath;
+        save.projects();
+        if (typeof syncFloatingLabels === 'function') syncFloatingLabels();
+        if ($('pgProject') && $('pgProject').classList.contains('open')) { renderFiles(); renderPrev(); }
+      }
+      return;
+    }
+    if (action.type === 'scheduled_job_added') {
+      if (typeof renderAgent === 'function') renderAgent();
+      if ($('pgAutos') && $('pgAutos').classList.contains('open')) renderAutos();
     }
   }
 
@@ -5201,12 +5352,6 @@ openProject = function(id) {
     lastUploadContents = [];
     const expandedPrompt = expandSlashPrompt(t);
     const promptWithFiles = expandedPrompt + buildAttachedTextContext(attachedFiles);
-
-    if (computeCfg.mode === 'github') {
-      dispatchGitHubWorkflowIfConfigured(t).then(ok => {
-        if (ok) toast('GitHub Workflow triggered');
-      });
-    }
 
     const activeModelObj = getActiveModelList().find(x => x.id === curModel);
     const isByom = !!(activeModelObj && activeModelObj.isCustomApi);
@@ -5328,6 +5473,8 @@ openProject = function(id) {
     const p = getActiveProject();
     const sec = getAgentSecurity();
     const isFirstTurn = history.length <= 1;
+    const compMode = computeCfg ? (computeCfg.mode === 'other' ? 'remote' : computeCfg.mode) : 'local';
+    const effMcpUrl = ((compMode === 'remote' ? (computeCfg.otherEndpoint || sec.mcpUrl) : sec.mcpUrl) || '').trim();
     const handle = N.streamChat({
       sessionId: cur ? String(cur.id) : 'ghost',
       modelId: isByom ? activeModelObj.customConfig.model : curModel,
@@ -5341,6 +5488,13 @@ openProject = function(id) {
       projectFiles: p && p.id !== 'default' ? (p.files || []) : [],
       approvalMode: sec.approvalMode || 'auto',
       denyRules: sec.denyRules || [],
+      computeMode: compMode,
+      mcpUrl: effMcpUrl,
+      mcpToken: (sec.mcpToken || '').trim(),
+      githubRepo: (computeCfg && computeCfg.ghWorkflowRepo) || (p && p.repoUrl) || '',
+      githubBranch: (computeCfg && computeCfg.ghBranch) || (p && p.repoBranch) || 'main',
+      githubWorkflow: (computeCfg && computeCfg.ghWorkflowFile) || 'build-echoo-apk.yml',
+      githubToken: ((p && p.repoToken) || LS.get('gh_default_token', '') || '').trim(),
       contextLimit: (activeModelObj && activeModelObj.contextLimit) || 0,
       envContext: buildEnvSnapshotJson(),
       customApi: isByom ? activeModelObj.customConfig : null,
@@ -6851,37 +7005,569 @@ openProject = function(id) {
     openPage($('pgSub'));
   };
 
+  function pushNativeComputeSync() {
+    if (!N.isAndroid()) return;
+    const sec = getAgentSecurity();
+    const p = getActiveProject();
+    const tok = ((p && p.repoToken) || LS.get('gh_default_token', '') || '').trim();
+    const effMode = computeCfg.mode === 'other' ? 'remote' : computeCfg.mode;
+    N.saveComputeConfig({
+      mode: effMode,
+      mcpUrl: (effMode === 'remote' ? (computeCfg.otherEndpoint || sec.mcpUrl) : sec.mcpUrl) || '',
+      mcpToken: sec.mcpToken || '',
+      otherLabel: computeCfg.otherLabel || 'Oracle Cloud',
+      githubRepo: computeCfg.ghWorkflowRepo || (p && p.repoUrl) || '',
+      githubBranch: computeCfg.ghBranch || (p && p.repoBranch) || 'main',
+      githubWorkflow: computeCfg.ghWorkflowFile || 'build-echoo-apk.yml',
+      githubToken: tok,
+      ntfyUrl: sec.ntfyUrl || 'https://ntfy.sh',
+      ntfyTopic: sec.ntfyTopic || ''
+    });
+  }
+
   window.openMcpAndWebPage = function () {
     const b = $('subB');
     if (!b) return;
     b.dataset.kind = 'mcp';
-    $('subT').textContent = 'MCP, Localhost & Web Access';
+    $('subT').textContent = 'Oracle MCP, ntfy & State Sync';
     const sec = getAgentSecurity();
+    const effUrl = sec.mcpUrl || (computeCfg && computeCfg.otherEndpoint) || '';
+    const cp = N.isAndroid() ? N.loadStateCheckpoint() : {};
     b.innerHTML = `
-      <div class="sec">Web &amp; Local Server Preview</div>
+      <div class="sec">Oracle / Remote MCP Server</div>
       <div class="card" style="padding:12px">
-        <div class="lbl">Test Localhost or Web URL in Echoo Browser</div>
+        <div class="lbl">Server Endpoint URL (Oracle / MCP Bridge)</div>
+        <input class="fld" id="mcpIn" value="${esc(effUrl)}" placeholder="https://oracle.example.com or .../mcp" autocapitalize="off">
+        <div class="lbl" style="margin-top:8px">Bearer Auth Token (mcpToken)</div>
+        <div style="display:flex;gap:8px">
+          <input class="fld" id="mcpTokIn" type="password" value="${esc(sec.mcpToken || '')}" placeholder="Bearer secret token" style="flex:1">
+          <button type="button" class="pill" id="mcpTokEye">Show</button>
+        </div>
+        <div id="mcpProbeOut" class="hint" style="margin-top:8px"></div>
+        <div style="display:flex;gap:8px;margin-top:10px">
+          <button type="button" class="bigbtn" id="mcpSave" style="flex:1;margin:0">Save Config</button>
+          <button type="button" class="bigbtn ghost" id="mcpTestBtn" style="flex:1;margin:0">Test Server</button>
+        </div>
+      </div>
+
+      <div class="sec">ntfy Push Alerts (Background Jobs)</div>
+      <div class="card" style="padding:12px">
+        <div class="lbl">ntfy Server &amp; Topic</div>
+        <div style="display:flex;gap:8px">
+          <input class="fld" id="ntfyUrlIn" value="${esc(sec.ntfyUrl || 'https://ntfy.sh')}" style="flex:1">
+          <input class="fld" id="ntfyTopIn" value="${esc(sec.ntfyTopic || '')}" placeholder="my-echoo-alerts" style="flex:1">
+        </div>
+        <button type="button" class="bigbtn ghost" id="ntfyTestBtn" style="margin-top:8px">Send Test ntfy Push</button>
+      </div>
+
+      <div class="sec">Persistent State &amp; Checkpoint Sync</div>
+      <div class="card" style="padding:12px;font-size:12.5px;line-height:1.5">
+        <div><b>Last Checkpoint:</b> ${cp.updatedAt ? new Date(cp.updatedAt).toLocaleString() : 'None yet'} · Mode: <b>${esc(cp.computeMode || computeCfg.mode || 'local')}</b></div>
+        <div class="muted" style="word-break:break-all">${esc(cp.checkpointPath || '/sdcard/Echoo/.echoo/checkpoints')}</div>
+        <div style="display:flex;gap:8px;margin-top:8px">
+          <button type="button" class="bigbtn ghost" id="cpPushOracleBtn" style="flex:1;margin:0">Push State -&gt; Oracle</button>
+          <button type="button" class="bigbtn ghost" id="cpPullOracleBtn" style="flex:1;margin:0">Pull State &lt;- Oracle</button>
+        </div>
+      </div>
+
+      <div class="sec">Localhost / Web Preview</div>
+      <div class="card" style="padding:12px">
         <div style="display:flex;gap:8px">
           <input class="fld" id="prevUrlIn" value="http://127.0.0.1:8080" style="flex:1">
           <button type="button" class="pill" id="prevUrlGo" style="background:var(--blue);color:#fff;border:0">Open</button>
         </div>
-      </div>
-      <div class="sec">MCP Server Endpoint (Reference / Agent Context)</div>
-      <div class="card" style="padding:12px">
-        <input class="fld" id="mcpIn" value="${esc(sec.mcpUrl || '')}" placeholder="https://example.com/mcp">
-        <button type="button" class="bigbtn" id="mcpSave" style="margin-top:10px">Save MCP Config</button>
       </div>`;
+    $('mcpTokEye').onclick = () => {
+      const inp = $('mcpTokIn');
+      const show = inp.type === 'password';
+      inp.type = show ? 'text' : 'password';
+      $('mcpTokEye').textContent = show ? 'Hide' : 'Show';
+    };
+    const saveAllMcp = () => {
+      sec.mcpUrl = $('mcpIn').value.trim();
+      sec.mcpToken = $('mcpTokIn').value.trim();
+      sec.ntfyUrl = $('ntfyUrlIn').value.trim() || 'https://ntfy.sh';
+      sec.ntfyTopic = $('ntfyTopIn').value.trim();
+      LS.set('agentSecurity', sec);
+      computeCfg.otherEndpoint = sec.mcpUrl;
+      saveCompute();
+      pushNativeComputeSync();
+      syncFloatingLabels();
+    };
+    $('mcpSave').onclick = () => { saveAllMcp(); toast('Saved Oracle MCP & ntfy settings'); };
+    $('mcpTestBtn').onclick = async () => {
+      saveAllMcp();
+      $('mcpProbeOut').textContent = 'Probing Oracle / MCP server…';
+      const res = await N.testRemoteMcp(sec.mcpUrl, sec.mcpToken);
+      $('mcpProbeOut').innerHTML = res.ok
+        ? `<span style="color:#1b9e4b;font-weight:700">✓ ${esc(res.message || 'Connected')}</span>`
+        : `<span style="color:#ef4444;font-weight:700">✕ ${esc(res.message || 'Connection failed')}</span>`;
+    };
+    $('ntfyTestBtn').onclick = async () => {
+      saveAllMcp();
+      if (!sec.ntfyTopic) return toast('Enter an ntfy topic first');
+      const res = await N.testNtfy(sec.ntfyUrl, sec.ntfyTopic);
+      toast(res.message || (res.ok ? 'Sent ntfy alert!' : 'ntfy push failed'));
+    };
+    $('cpPushOracleBtn').onclick = async () => {
+      saveAllMcp();
+      const p = getActiveProject();
+      const res = await N.syncStateToOracle('push', { activeProjectId: p.id, activeProjectName: p.name, chatsCount: chats.length, autosCount: autos.length });
+      toast(res.remoteSynced ? 'State pushed to Oracle ✓' : (res.remoteMessage || res.message || 'Saved local checkpoint'));
+    };
+    $('cpPullOracleBtn').onclick = async () => {
+      saveAllMcp();
+      const res = await N.syncStateToOracle('pull', {});
+      toast(res.ok ? 'Pulled state from Oracle ✓' : (res.message || 'Pull failed'));
+    };
     $('prevUrlGo').onclick = () => {
       const u = $('prevUrlIn').value.trim();
       if (u) window.openEchooPreview(u, true, u);
     };
-    $('mcpSave').onclick = () => {
-      sec.mcpUrl = $('mcpIn').value.trim();
-      LS.set('agentSecurity', sec);
-      toast('Saved MCP configuration');
+    openPage($('pgSub'));
+  };
+
+  window.openGitHubCiPage = function () {
+    const b = $('subB');
+    if (!b) return;
+    b.dataset.kind = 'github_ci';
+    $('subT').textContent = 'GitHub Sync & APK Builder';
+    const p = getActiveProject();
+    const tok = p.repoToken || LS.get('gh_default_token', '');
+    const repoVal = p.repoUrl || computeCfg.ghWorkflowRepo || '';
+    const branchVal = p.repoBranch || computeCfg.ghBranch || 'main';
+    const wfVal = computeCfg.ghWorkflowFile || 'build-echoo-apk.yml';
+    const lastRun = LS.get('gh_last_run', null);
+    b.innerHTML = `
+      <div class="sec">Repository &amp; Actions Target</div>
+      <div class="card" style="padding:12px">
+        <div class="lbl">Repository (owner/repo or URL)</div>
+        <input class="fld" id="ghCiRepo" value="${esc(repoVal)}" placeholder="owner/repo" autocapitalize="off">
+        <div style="display:flex;gap:8px;margin-top:8px">
+          <div style="flex:1"><div class="lbl">Workflow File</div><input class="fld" id="ghCiWf" value="${esc(wfVal)}" placeholder="build-echoo-apk.yml"></div>
+          <div style="width:110px"><div class="lbl">Branch</div><input class="fld" id="ghCiBr" value="${esc(branchVal)}" placeholder="main"></div>
+        </div>
+        <div class="lbl" style="margin-top:8px">GitHub PAT (Contents &amp; Actions)</div>
+        <div style="display:flex;gap:8px">
+          <input class="fld" id="ghCiTok" type="password" value="${esc(tok)}" placeholder="ghp_xxxxxxxxxxxx" style="flex:1">
+          <button type="button" class="pill" id="ghCiEye">Show</button>
+        </div>
+        <div style="display:flex;gap:8px;margin-top:10px">
+          <button type="button" class="bigbtn" id="ghPullBtn" style="flex:1;margin:0">Pull Files -> Disk</button>
+          <button type="button" class="bigbtn ghost" id="ghPushBtn" style="flex:1;margin:0">Commit &amp; Push</button>
+        </div>
+      </div>
+
+      <div class="sec">CI Build &amp; One-Tap APK Installer</div>
+      <div class="card" style="padding:12px">
+        <div id="ghCiStatus" class="hint" style="margin-bottom:8px">${lastRun ? `Last Run #${esc(String(lastRun.runId || ''))}: ${esc(lastRun.status || 'queued')}` : 'Trigger workflow_dispatch to build and auto-fetch APK.'}</div>
+        <div style="display:flex;gap:8px">
+          <button type="button" class="bigbtn" id="ghTrigBtn" style="flex:1;margin:0">Trigger CI Build</button>
+          <button type="button" class="bigbtn ghost" id="ghApkBtn" style="flex:1;margin:0">Fetch &amp; Install APK</button>
+        </div>
+        <input class="fld" id="ghRunIdIn" value="${esc(lastRun && lastRun.runId ? String(lastRun.runId) : '')}" placeholder="Optional Run ID (blank = latest)" style="margin-top:8px">
+      </div>`;
+    $('ghCiEye').onclick = () => {
+      const i = $('ghCiTok');
+      const s = i.type === 'password';
+      i.type = s ? 'text' : 'password';
+      $('ghCiEye').textContent = s ? 'Hide' : 'Show';
+    };
+    const saveGhInputs = () => {
+      const repo = $('ghCiRepo').value.trim();
+      const wf = $('ghCiWf').value.trim() || 'build-echoo-apk.yml';
+      const br = $('ghCiBr').value.trim() || 'main';
+      const t = $('ghCiTok').value.trim();
+      if (t) LS.set('gh_default_token', t);
+      computeCfg.ghWorkflowRepo = repo;
+      computeCfg.ghWorkflowFile = wf;
+      computeCfg.ghBranch = br;
+      saveCompute();
+      if (p && !p.isDefault && repo) {
+        const parsed = parseGitHubRepo(repo);
+        if (parsed) {
+          p.repoUrl = parsed.url;
+          p.repoOwner = parsed.owner;
+          p.repoName = parsed.repo;
+        }
+        p.repoBranch = br;
+        if (t) p.repoToken = t;
+        save.projects();
+      }
+      pushNativeComputeSync();
+      return { repo, wf, br, t };
+    };
+    $('ghPullBtn').onclick = async () => {
+      const { repo, br, t } = saveGhInputs();
+      if (!repo) return toast('Enter GitHub repo first');
+      $('ghCiStatus').textContent = 'Pulling repo tree & hydrating workspace files…';
+      const res = await N.githubPullRepo(repo, br, t, p.id, p.name);
+      if (res.ok && Array.isArray(res.files)) {
+        if (p && !p.isDefault) {
+          p.files = res.files;
+          p.repoBranch = res.branch || br;
+          p.workspacePath = res.workspacePath || '';
+          save.projects();
+          syncFloatingLabels();
+        }
+        $('ghCiStatus').innerHTML = `<span style="color:#1b9e4b;font-weight:700">✓ ${esc(res.message)}</span>`;
+      } else {
+        $('ghCiStatus').innerHTML = `<span style="color:#ef4444">${esc(res.message || 'Pull failed')}</span>`;
+      }
+    };
+    $('ghPushBtn').onclick = () => {
+      const { repo, br, t } = saveGhInputs();
+      if (!repo || !t) return toast('Repo URL & PAT token required to push');
+      const dirty = (p && p.files ? p.files : []).filter(f => f && !String(f.content || '').startsWith('// Not yet fetched'));
+      openSheet(`<h4>Commit &amp; Push to ${esc(br)}</h4>
+        <div class="lbl">File Path in Repo</div>
+        <input class="fld" id="gpPath" value="${esc(dirty[0] ? dirty[0].name : 'README.md')}" placeholder="path/to/file">
+        <div class="lbl" style="margin-top:8px">Commit Message</div>
+        <input class="fld" id="gpMsg" value="Update from Echoo Android">
+        <div class="sbtns"><button id="gpNo">Cancel</button><button id="gpGo" style="background:var(--blue);color:#fff">Push File</button></div>`, s => {
+        s.querySelector('#gpNo').onclick = closeSheet;
+        s.querySelector('#gpGo').onclick = async () => {
+          const path = s.querySelector('#gpPath').value.trim();
+          const msg = s.querySelector('#gpMsg').value.trim() || 'Update from Echoo';
+          if (!path) return toast('Enter file path');
+          closeSheet();
+          const matched = (p.files || []).find(x => x.name === path);
+          const payloadFiles = matched ? [{ path, content: matched.content }] : [{ path }];
+          $('ghCiStatus').textContent = `Pushing ${path} to ${repo}@${br}…`;
+          const res = await N.githubPushFiles(repo, br, t, msg, payloadFiles, p.id, p.name);
+          $('ghCiStatus').innerHTML = res.ok
+            ? `<span style="color:#1b9e4b;font-weight:700">✓ ${esc(res.message)}</span>`
+            : `<span style="color:#ef4444">${esc(res.message || 'Push failed')}</span>`;
+        };
+      });
+    };
+    $('ghTrigBtn').onclick = async () => {
+      const { repo, wf, br, t } = saveGhInputs();
+      if (!repo || !t) return toast('Repo & GitHub PAT required');
+      $('ghCiStatus').textContent = `Dispatching ${wf} on ${br}…`;
+      const res = await N.githubTriggerBuild(repo, wf, br, t);
+      if (res.ok) {
+        LS.set('gh_last_run', res);
+        if (res.runId) $('ghRunIdIn').value = String(res.runId);
+        $('ghCiStatus').innerHTML = `<span style="color:#1b9e4b;font-weight:700">✓ ${esc(res.message)}</span>`;
+      } else {
+        $('ghCiStatus').innerHTML = `<span style="color:#ef4444">${esc(res.message || 'Dispatch failed')}</span>`;
+      }
+    };
+    $('ghApkBtn').onclick = async () => {
+      const { repo, t } = saveGhInputs();
+      const rid = $('ghRunIdIn').value.trim();
+      if (!repo) return toast('Enter GitHub repo first');
+      $('ghCiStatus').textContent = 'Checking CI status & downloading APK artifact…';
+      const res = await N.githubFetchApk(repo, t, rid, true);
+      if (res.ok && res.apkPath) {
+        $('ghCiStatus').innerHTML = `<span style="color:#1b9e4b;font-weight:700">✓ ${esc(res.message)}</span>`;
+      } else {
+        $('ghCiStatus').innerHTML = `<span>${esc(res.message || 'Checked run status')}</span>`;
+      }
     };
     openPage($('pgSub'));
   };
+
+  /* Bind v3 Compute Power, GitHub Sync, Project/Folder Binding, and WorkManager Automations natively */
+  const _origSyncGhFiles = typeof syncGitHubRepoFiles === 'function' ? syncGitHubRepoFiles : null;
+  if (_origSyncGhFiles) {
+    syncGitHubRepoFiles = async function (p, silent = false) {
+      if (!N.isAndroid() || !p || !p.repoUrl) return _origSyncGhFiles(p, silent);
+      const tok = (p.repoToken || LS.get('gh_default_token', '')).trim();
+      if (!silent) toast('Syncing repo to /sdcard/Echoo/github…');
+      const res = await N.githubPullRepo(p.repoUrl, p.repoBranch || '', tok, p.id, p.name);
+      if (res && res.ok && Array.isArray(res.files)) {
+        p.files = res.files;
+        p.repoBranch = res.branch || p.repoBranch || 'main';
+        p.workspacePath = res.workspacePath || '';
+        save.projects();
+        if ($('pgProject') && $('pgProject').classList.contains('open') && openProjId === p.id) {
+          renderFiles(); renderPrev();
+        }
+        syncFloatingLabels();
+        if (!silent) toast(res.message || `Synced ${p.files.length} files`);
+        return true;
+      }
+      if (!silent) toast((res && res.message) || 'GitHub sync failed');
+      return false;
+    };
+  }
+
+  const _origSetActiveProj = typeof setActiveProject === 'function' ? setActiveProject : null;
+  if (_origSetActiveProj) {
+    setActiveProject = function (id, opts = {}) {
+      _origSetActiveProj(id, opts);
+      const p = getActiveProject();
+      if (p && N.isAndroid()) {
+        const b = N.bindProjectWorkspace(p.id, p.name, !!p.repoUrl);
+        if (b && b.ok) {
+          p.workspacePath = b.workspacePath || '';
+          if (!p.repoUrl && Array.isArray(b.files) && b.files.length) {
+            const known = new Map((p.files || []).map(f => [f.name, f.content]));
+            p.files = b.files.map(df => ({ name: df.name, path: df.path, size: df.size, content: known.has(df.name) ? known.get(df.name) : '' }));
+          }
+          save.projects();
+          syncFloatingLabels();
+        }
+        pushNativeComputeSync();
+        N.saveStateCheckpoint({ activeProjectId: p.id, activeProjectName: p.name }, false);
+      }
+    };
+  }
+
+  if (typeof openComputePowerSheet === 'function') {
+    openComputePowerSheet = function () {
+      const p = getActiveProject();
+      const sec = getAgentSecurity();
+      openSheet(`
+        <h4>Compute Power</h4>
+        <p>Route agent shell &amp; file execution to Local Phone, Oracle MCP, or GitHub Actions.</p>
+        <div class="card">
+          <button class="row ${computeCfg.mode === 'local' ? 'sel' : ''}" data-cmode="local">
+            <div style="flex:1"><b>Local Device</b><div class="muted" style="font-size:12.5px">Phone /sdcard/Echoo &amp; E-Shell</div></div>
+            ${svg('ok', 'class="ck"')}
+          </button>
+          <button class="row ${(computeCfg.mode === 'other' || computeCfg.mode === 'remote') ? 'sel' : ''}" data-cmode="other">
+            <div style="flex:1"><b>Oracle / Remote MCP</b><div class="muted" style="font-size:12.5px">Execute shell &amp; files over HTTPS + Bearer</div></div>
+            ${svg('ok', 'class="ck"')}
+          </button>
+          <button class="row ${computeCfg.mode === 'github' ? 'sel' : ''}" data-cmode="github">
+            <div style="flex:1"><b>GitHub Actions</b><div class="muted" style="font-size:12.5px">Repo API sync + APK CI dispatch</div></div>
+            ${svg('ok', 'class="ck"')}
+          </button>
+        </div>
+        <div id="compFieldsArea"></div>
+        <div class="sbtns">
+          <button id="cpCancelBtn">Cancel</button>
+          <button id="cpSaveBtn" style="background:var(--blue);color:#fff">Save Compute</button>
+        </div>`, s => {
+        let tempMode = computeCfg.mode === 'remote' ? 'other' : (computeCfg.mode || 'local');
+        const area = s.querySelector('#compFieldsArea');
+        const renderFields = () => {
+          s.querySelectorAll('[data-cmode]').forEach(r => r.classList.toggle('sel', r.dataset.cmode === tempMode));
+          if (tempMode === 'other') {
+            area.innerHTML = `
+              <div class="lbl">Server Label</div>
+              <input class="fld" id="cpOtherLbl" value="${esc(computeCfg.otherLabel || 'Oracle Cloud')}">
+              <div class="lbl">Oracle / MCP Endpoint URL</div>
+              <input class="fld" id="cpOtherUrl" placeholder="https://oracle.example.com" value="${esc(computeCfg.otherEndpoint || sec.mcpUrl || '')}">
+              <div class="lbl">Bearer Token (mcpToken)</div>
+              <input class="fld" id="cpOtherTok" type="password" placeholder="Optional Bearer token" value="${esc(sec.mcpToken || '')}">
+              <button type="button" class="bigbtn ghost" id="cpTestMcpBtn" style="margin-top:8px">Test Connection</button>`;
+            const tb = area.querySelector('#cpTestMcpBtn');
+            if (tb) tb.onclick = async () => {
+              const u = area.querySelector('#cpOtherUrl').value.trim();
+              const tk = area.querySelector('#cpOtherTok').value.trim();
+              tb.textContent = 'Testing…';
+              const res = await N.testRemoteMcp(u, tk);
+              tb.textContent = res.ok ? `✓ ${res.message}` : `✕ ${res.message}`;
+            };
+          } else if (tempMode === 'github') {
+            area.innerHTML = `
+              <div class="lbl">Repository (owner/repo)</div>
+              <input class="fld" id="cpGhRepo" value="${esc(computeCfg.ghWorkflowRepo || (p && p.repoUrl) || '')}" placeholder="https://github.com/user/repo">
+              <div class="lbl">Workflow &amp; Branch</div>
+              <div style="display:flex;gap:8px">
+                <input class="fld" id="cpGhFile" value="${esc(computeCfg.ghWorkflowFile || 'build-echoo-apk.yml')}">
+                <input class="fld" id="cpGhBranch" style="width:105px" value="${esc(computeCfg.ghBranch || (p && p.repoBranch) || 'main')}">
+              </div>`;
+          } else {
+            area.innerHTML = `<div class="hint">Executes tools directly inside /sdcard/Echoo on your Android device.</div>`;
+          }
+        };
+        renderFields();
+        s.querySelectorAll('[data-cmode]').forEach(r => r.onclick = () => { tempMode = r.dataset.cmode; renderFields(); });
+        s.querySelector('#cpCancelBtn').onclick = closeSheet;
+        s.querySelector('#cpSaveBtn').onclick = () => {
+          computeCfg.mode = tempMode;
+          if (tempMode === 'other') {
+            computeCfg.otherLabel = s.querySelector('#cpOtherLbl').value.trim() || 'Oracle Cloud';
+            computeCfg.otherEndpoint = s.querySelector('#cpOtherUrl').value.trim();
+            sec.mcpUrl = computeCfg.otherEndpoint;
+            sec.mcpToken = s.querySelector('#cpOtherTok').value.trim();
+            LS.set('agentSecurity', sec);
+          } else if (tempMode === 'github') {
+            computeCfg.ghWorkflowRepo = s.querySelector('#cpGhRepo').value.trim();
+            computeCfg.ghWorkflowFile = s.querySelector('#cpGhFile').value.trim() || 'build-echoo-apk.yml';
+            computeCfg.ghBranch = s.querySelector('#cpGhBranch').value.trim() || 'main';
+          }
+          saveCompute();
+          pushNativeComputeSync();
+          syncFloatingLabels();
+          closeSheet();
+          if (typeof renderAgent === 'function') renderAgent();
+          toast('Compute: ' + (tempMode === 'other' ? computeCfg.otherLabel : (COMPUTE_META[tempMode]?.label || 'Local Device')));
+        };
+      });
+    };
+  }
+
+  /* Native WorkManager Scheduler + Notifications Check on #pgAutos */
+  if (typeof renderAutos === 'function') {
+    const paintNativeAutos = function () {
+      const body = $('autoBody');
+      if (!body) return;
+      const st = N.getPermissions();
+      const nat = N.isAndroid() ? N.listScheduledJobs() : { jobs: [], missedNotifPermission: false };
+      const jobs = Array.isArray(nat.jobs) ? nat.jobs : [];
+      let bannerHtml = '';
+      if (N.isAndroid() && (!st.notifications || nat.missedNotifPermission)) {
+        bannerHtml = `<div class="ag-perm-card" style="margin-bottom:10px">
+          <div class="ag-perm-hdr"><span>🔔 Notifications Permission Needed</span><button type="button" class="pill" id="autoGrantNotif" style="background:var(--blue);color:#fff;border:0">Allow Alerts</button></div>
+          <div style="font-size:12px">Enable Notifications so scheduled WorkManager jobs alert you when complete.</div>
+        </div>`;
+      }
+      const listItems = jobs.length ? jobs : autos.map(a => ({
+        id: String(a.id),
+        name: a.name,
+        prompt: a.instruction,
+        scheduleType: 'daily',
+        dailyTime: a.time || '09:00',
+        targetMode: computeCfg.mode === 'other' ? 'remote' : computeCfg.mode,
+        enabled: !!a.enabled,
+        reports: a.reports || [],
+        lastStatus: a.enabled ? 'scheduled' : 'paused'
+      }));
+      body.innerHTML = bannerHtml + (listItems.length ? listItems.map(j => {
+        const schedDesc = j.scheduleType === 'once'
+          ? `Once (+${j.delaySeconds || 30}s)`
+          : (j.scheduleType === 'interval' ? `Every ${j.intervalMinutes || 60}m` : `Daily at ${j.dailyTime || '09:00'}`);
+        const repCount = Array.isArray(j.reports) ? j.reports.length : 0;
+        return `<div class="item">
+          <div class="t"><span>${esc(j.name)}</span><span class="badge ${j.enabled ? 'b-completed' : 'b-paused'}">${j.enabled ? esc(j.targetMode || 'local') : 'Paused'}</span></div>
+          <div class="m">${esc(schedDesc)} · ${repCount} report(s)${j.lastStatus ? ' · ' + esc(j.lastStatus) : ''}</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">
+            <button class="pill" data-nrun="${esc(j.id)}">Run now</button>
+            <button class="pill" data-nedit="${esc(j.id)}">Edit</button>
+            <button class="pill" data-nrep="${esc(j.id)}">Logs</button>
+            <button class="pill" data-ntog="${esc(j.id)}">${j.enabled ? 'Pause' : 'Resume'}</button>
+            <button class="pill danger" data-ndel="${esc(j.id)}">Delete</button>
+          </div></div>`;
+      }).join('') : '<div class="empty">No scheduled background jobs yet. Tap + New automation to run tasks via WorkManager, Oracle, or GitHub.</div>');
+
+      if ($('autoGrantNotif')) {
+        $('autoGrantNotif').onclick = () => {
+          N.clearMissedNotifFlag();
+          N.requestPermission('notifications');
+        };
+      }
+      const onB = (sel, fn) => body.querySelectorAll(sel).forEach(el => el.onclick = ev => { ev.stopPropagation(); fn(el); });
+      onB('[data-nrun]', async el => {
+        const jid = el.dataset.nrun;
+        el.textContent = 'Running…';
+        const res = N.isAndroid() ? await N.runScheduledJobNow(jid) : { ok: false, message: 'Open APK to execute' };
+        toast(res.ok ? 'Job completed ✓' : (res.message || 'Job failed'));
+        paintNativeAutos();
+      });
+      onB('[data-nedit]', el => openAutoEdit(el.dataset.nedit));
+      onB('[data-nrep]', el => {
+        const j = listItems.find(x => String(x.id) === String(el.dataset.nrep));
+        const reps = (j && j.reports) || [];
+        openSheet(`<h4>${esc(j ? j.name : 'Job')} · Reports</h4>${reps.length ? reps.slice(0, 8).map(r => `<p style="color:var(--fg)"><b>${new Date(r.ts).toLocaleString()}</b><br>${esc(r.text)}</p>`).join('') : '<p>No runs yet. Tap Run now to execute.</p>'}<div class="sbtns"><button id="rOk2">Close</button></div>`, s => s.querySelector('#rOk2').onclick = closeSheet);
+      });
+      onB('[data-ntog]', el => {
+        const j = listItems.find(x => String(x.id) === String(el.dataset.ntog));
+        if (!j) return;
+        j.enabled = !j.enabled;
+        N.scheduleBackgroundJob(j);
+        const old = autos.find(x => String(x.id) === String(j.id));
+        if (old) { old.enabled = j.enabled; save.autos(); }
+        paintNativeAutos();
+      });
+      onB('[data-ndel]', el => {
+        const jid = el.dataset.ndel;
+        N.cancelScheduledJob(jid);
+        autos = autos.filter(x => String(x.id) !== String(jid));
+        save.autos();
+        paintNativeAutos();
+        toast('Deleted scheduled job');
+      });
+    };
+
+    renderAutos = paintNativeAutos;
+    openAutoEdit = function (id, prefill) {
+      const natJobs = N.isAndroid() ? (N.listScheduledJobs().jobs || []) : [];
+      const j = id ? (natJobs.find(x => String(x.id) === String(id)) || autos.find(x => String(x.id) === String(id))) : null;
+      $('aeTitle').textContent = j ? 'Edit Scheduled Job' : 'New Background Job';
+      openPage($('pgAutoEdit'));
+      const curSched = (j && j.scheduleType) || 'daily';
+      const curTarget = (j && j.targetMode) || (computeCfg.mode === 'other' ? 'remote' : computeCfg.mode);
+      $('autoEditBody').innerHTML = `
+        <div class="lbl">Job Name</div>
+        <input class="fld" id="aName" value="${esc(j ? j.name : '')}" maxlength="48" placeholder="e.g. Oracle Server Backup / Morning Report">
+        <div class="lbl">Prompt or Shell Command (prefix ! for shell)</div>
+        <textarea class="fld" id="aInstr" placeholder="e.g. Check disk & docker status on Oracle, OR Summarize inbox">${esc(j ? (j.prompt || j.instruction) : (prefill || ''))}</textarea>
+        <div style="display:flex;gap:8px">
+          <div style="flex:1">
+            <div class="lbl">Schedule Type</div>
+            <select class="fld" id="aType">
+              <option value="daily" ${curSched === 'daily' ? 'selected' : ''}>Daily</option>
+              <option value="interval" ${curSched === 'interval' ? 'selected' : ''}>Interval (mins)</option>
+              <option value="once" ${curSched === 'once' ? 'selected' : ''}>One-Shot (secs)</option>
+            </select>
+          </div>
+          <div style="flex:1">
+            <div class="lbl">Target Compute</div>
+            <select class="fld" id="aTarget">
+              <option value="local" ${curTarget === 'local' ? 'selected' : ''}>Local Phone</option>
+              <option value="remote" ${curTarget === 'remote' ? 'selected' : ''}>Oracle / MCP</option>
+              <option value="github" ${curTarget === 'github' ? 'selected' : ''}>GitHub Actions</option>
+            </select>
+          </div>
+        </div>
+        <div class="lbl" id="aTimingLbl">Run at (HH:mm / mins / secs)</div>
+        <div style="display:flex;gap:8px">
+          <input class="fld" id="aTime" type="time" value="${esc((j && (j.dailyTime || j.time)) || '09:00')}">
+          <input class="fld" id="aMins" type="number" min="1" value="${esc(String((j && (curSched === 'once' ? j.delaySeconds : j.intervalMinutes)) || 60))}">
+        </div>
+        <button class="bigbtn" id="aSave" style="margin-top:12px">Schedule via WorkManager</button>`;
+      const syncVis = () => {
+        const tp = $('aType').value;
+        $('aTime').style.display = tp === 'daily' ? 'block' : 'none';
+        $('aMins').style.display = tp === 'daily' ? 'none' : 'block';
+        $('aTimingLbl').textContent = tp === 'daily' ? 'Run daily at' : (tp === 'interval' ? 'Repeat every (minutes)' : 'Delay before run (seconds)');
+      };
+      $('aType').onchange = syncVis;
+      syncVis();
+      $('aSave').onclick = () => {
+        const name = $('aName').value.trim();
+        const prompt = $('aInstr').value.trim();
+        const scheduleType = $('aType').value;
+        const targetMode = $('aTarget').value;
+        const dailyTime = $('aTime').value || '09:00';
+        const numVal = Math.max(1, parseInt($('aMins').value, 10) || 30);
+        if (!name || !prompt) return toast('Fill Job Name and Prompt');
+        const p = getActiveProject();
+        const sec = getAgentSecurity();
+        const jobId = j ? String(j.id) : ('job_' + Date.now().toString(36));
+        const res = N.scheduleBackgroundJob({
+          id: jobId,
+          name,
+          prompt,
+          scheduleType,
+          dailyTime,
+          intervalMinutes: scheduleType === 'interval' ? numVal : 60,
+          delaySeconds: scheduleType === 'once' ? numVal : 30,
+          targetMode,
+          projectId: p.id,
+          projectName: p.name,
+          ntfyUrl: sec.ntfyUrl || 'https://ntfy.sh',
+          ntfyTopic: sec.ntfyTopic || '',
+          enabled: true
+        });
+        const existingAuto = autos.find(x => String(x.id) === jobId);
+        if (existingAuto) Object.assign(existingAuto, { name, instruction: prompt, time: dailyTime, enabled: true });
+        else autos.unshift({ id: jobId, name, instruction: prompt, time: dailyTime, enabled: true, createdAt: Date.now(), reports: [] });
+        save.autos();
+        renderHistory();
+        toast(res.message || 'Scheduled background job');
+        closePage();
+        if (!$('pgAutos').classList.contains('open')) openPage($('pgAutos'));
+        paintNativeAutos();
+      };
+    };
+  }
 
   window.openAgentDiagnostics = function () {
     const b = $('subB');
@@ -7268,6 +7954,8 @@ openProject = function(id) {
     const srvCount = N.isAndroid() ? N.listServers().filter(s => s.running).length : 0;
     const vaultCount = (getVaultState().secrets || []).length;
     const fishCfg = N.getFishConfig ? N.getFishConfig() : {};
+    const natJobsCount = N.isAndroid() ? ((N.listScheduledJobs().jobs || []).length || autos.length) : autos.length;
+    const compLabel = computeCfg.mode === 'other' || computeCfg.mode === 'remote' ? (computeCfg.otherLabel || 'Oracle') : (computeCfg.mode === 'github' ? 'GitHub' : 'Local');
     const tile = (g, ic, name, desc, sub2) => `<button class="tile" data-go="${g}"><svg viewBox="0 0 24 24">${ic}</svg><div><b>${name}</b><small>${desc}</small></div><span class="sub">${sub2 || ''}</span></button>`;
     $('agentBody').innerHTML = `
       <div class="sec">Workspace &amp; E-Shell</div>
@@ -7289,15 +7977,16 @@ openProject = function(id) {
       ${tile('voice', '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/>', 'Instant Voice & Speed', 'PCM streaming, speed & language', (fishCfg.speed || 1) + 'x')}
       ${tile('backups', '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>', 'Chat Backups', 'Export & restore JSON', chats.length || '')}
 
-      <div class="sec">Antigravity Controls</div>
-      ${tile('perms', '<path d="M12 3 5 6v6c0 4 3 7 7 9 4-2 7-5 7-9V6z"/>', 'Permissions', 'Storage, APK install & mic', (st.storage && st.installApk) ? 'Ready' : 'Action')}
+      <div class="sec">Antigravity &amp; Remote Compute</div>
+      ${tile('perms', '<path d="M12 3 5 6v6c0 4 3 7 7 9 4-2 7-5 7-9V6z"/>', 'Permissions', 'Storage, notifications & APK', (st.storage && st.notifications && st.installApk) ? 'Ready' : 'Action')}
       ${tile('security', '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>', 'Security & Presets', 'Approval mode & deny rules', sec.preset || 'Auto')}
       ${tile('byom', '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82"/>', 'Custom API (BYOM)', 'OpenAI / Groq / OpenRouter', byomCount || '')}
-      ${tile('mcp', '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>', 'MCP & Localhost', 'MCP URL & web test', '')}
+      ${tile('mcp', '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>', 'Oracle MCP, ntfy & Sync', 'Remote server, Bearer & state', compLabel)}
+      ${tile('githubci', '<path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"/>', 'GitHub Sync & APK CI', 'Pull, push & auto-install APK', '')}
       ${tile('diag', '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>', 'Diagnostics', 'Auth, project & quotas', '')}
       <div class="sec">Agent Workflows</div>
       ${tile('tasks', '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8 12 3 3 5-6"/>', 'Tasks', 'Run & verify work', tasks.length || '')}
-      ${tile('autos', '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>', 'Automations', 'Scheduled runs', autos.length || '')}
+      ${tile('autos', '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>', 'Scheduled Jobs (WorkManager)', 'Background Oracle, GH & local', natJobsCount || '')}
       ${tile('planning', '<path d="M4 6h10M4 12h16M4 18h7"/>', 'Planning', 'Plan project tasks', '')}
       ${tile('live', '<circle cx="12" cy="12" r="3"/><path d="M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/>', 'Live agent', sub, r ? '● live' : '')}`;
     $('agentBody').querySelectorAll('[data-go]').forEach(b => b.onclick = () => goAgent(b.dataset.go));
@@ -7323,6 +8012,7 @@ openProject = function(id) {
       backups: window.openChatBackupsPage,
       byom: window.openCustomApiManager,
       mcp: window.openMcpAndWebPage,
+      githubci: window.openGitHubCiPage,
       diag: window.openAgentDiagnostics,
       tasks: () => openTasks(),
       autos: () => openAutos(),
@@ -7851,6 +8541,20 @@ openProject = function(id) {
   paintProfile();
   renderModelDropdown();
   renderQuotaBox();
+  if (typeof pushNativeComputeSync === 'function') pushNativeComputeSync();
+  if (N.isAndroid()) {
+    const ap = getActiveProject();
+    if (ap) {
+      const wb = N.bindProjectWorkspace(ap.id, ap.name, !!ap.repoUrl);
+      if (wb && wb.ok) {
+        ap.workspacePath = wb.workspacePath || '';
+        if (!ap.repoUrl && Array.isArray(wb.files) && wb.files.length && (!ap.files || !ap.files.length)) {
+          ap.files = wb.files.map(df => ({ name: df.name, path: df.path, size: df.size, content: '' }));
+        }
+        save.projects();
+      }
+    }
+  }
   if (typeof renderAgent === 'function') renderAgent();
   if (typeof window.syncChatPermBanner === 'function') window.syncChatPermBanner();
   applyLook();

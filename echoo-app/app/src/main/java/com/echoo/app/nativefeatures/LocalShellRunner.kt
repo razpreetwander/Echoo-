@@ -107,7 +107,7 @@ class LocalShellRunner(context: Context) {
                     entry.detectedPort = it
                 }
             servers[id] = entry
-            Thread {
+            Thread({
                 runCatching {
                     proc.inputStream.bufferedReader().use { r ->
                         var line: String?
@@ -124,8 +124,7 @@ class LocalShellRunner(context: Context) {
                         }
                     }
                 }
-            }.apply {
-                name = "EchooServerLog-$id"
+            }, "EchooServerLog-$id").apply {
                 isDaemon = true
                 start()
             }

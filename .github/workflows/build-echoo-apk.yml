@@ -38,16 +38,28 @@ jobs:
       - name: Ensure gradlew is executable
         run: chmod +x echoo-app/gradlew
 
-      - name: Build Debug APK
+      - name: Build Debug APK & AAB Bundles
         working-directory: echoo-app
         run: |
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          ./gradlew assembleDebug bundleDebug bundleRelease --no-daemon --stacktrace
           cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/Echoo-debug.apk
+          cp app/build/outputs/bundle/debug/app-debug.aab app/build/outputs/bundle/debug/Echoo-debug.aab
+          cp app/build/outputs/bundle/release/app-release.aab app/build/outputs/bundle/release/Echoo-release.aab
 
       - name: Upload Echoo-debug.apk
         uses: actions/upload-artifact@v4
         with:
           name: Echoo-debug.apk
           path: echoo-app/app/build/outputs/apk/debug/Echoo-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Echoo AAB Bundles
+        uses: actions/upload-artifact@v4
+        with:
+          name: Echoo-aab
+          path: |
+            echoo-app/app/build/outputs/bundle/debug/Echoo-debug.aab
+            echoo-app/app/build/outputs/bundle/release/Echoo-release.aab
           if-no-files-found: error
           retention-days: 30

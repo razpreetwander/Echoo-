@@ -284,6 +284,55 @@ class AgentToolExecutor(
             },
             required = listOf("action")
         ))
+        add(toolDecl(
+            name = "github_sync",
+            description = "Sync GitHub repository files to workspace (pull), commit & push file edits without local git binary (push), or inspect repo config.",
+            properties = buildJsonObject {
+                put("action", prop("string", "One of: pull, push, status"))
+                put("repo", prop("string", "GitHub owner/repo or https://github.com/owner/repo"))
+                put("branch", prop("string", "Branch name (default: repo default branch)"))
+                put("path", prop("string", "Relative file path in repo (for single-file push)"))
+                put("content", prop("string", "File content to push (optional if reading from workspace path)"))
+                put("commit_message", prop("string", "Git commit message for push"))
+            },
+            required = listOf("action")
+        ))
+        add(toolDecl(
+            name = "github_trigger_apk",
+            description = "Trigger GitHub Actions workflow_dispatch (e.g. build APK), check run status, or download & open APK artifact installer.",
+            properties = buildJsonObject {
+                put("action", prop("string", "One of: trigger, status, download_apk"))
+                put("repo", prop("string", "GitHub owner/repo or URL"))
+                put("workflow", prop("string", "Workflow filename (e.g. build-echoo-apk.yml)"))
+                put("branch", prop("string", "Git branch (e.g. master or main)"))
+                put("run_id", prop("string", "Optional workflow run ID for status/download_apk"))
+                put("auto_install", prop("string", "true/false to open Android APK installer when download succeeds"))
+            },
+            required = listOf("action")
+        ))
+        add(toolDecl(
+            name = "schedule_task",
+            description = "Schedule an autonomous background task via Android WorkManager (or Oracle server when Remote mode active) with Notification + ntfy alerts.",
+            properties = buildJsonObject {
+                put("name", prop("string", "Short task label"))
+                put("prompt", prop("string", "Prompt or !shell command to run when scheduled"))
+                put("schedule_type", prop("string", "One of: once, interval, daily"))
+                put("daily_time", prop("string", "HH:mm for daily schedule (e.g. 09:00)"))
+                put("interval_minutes", prop("integer", "Minutes for interval schedule"))
+                put("delay_seconds", prop("integer", "Delay in seconds for one-shot schedule"))
+                put("target_mode", prop("string", "Execution target: local | remote | github"))
+            },
+            required = listOf("name", "prompt")
+        ))
+        add(toolDecl(
+            name = "sync_checkpoint",
+            description = "Save/load persistent state checkpoint locally (.echoo/checkpoints) or sync state with Oracle server.",
+            properties = buildJsonObject {
+                put("action", prop("string", "One of: save, load, push_oracle, pull_oracle"))
+                put("note", prop("string", "Optional task status or context note to persist"))
+            },
+            required = listOf("action")
+        ))
     }
 
     fun previewMeta(name: String, args: JsonObject?): Triple<String, String, String> {
@@ -305,6 +354,10 @@ class AgentToolExecutor(
             "manage_notes" -> Triple("write", "Notes", args?.get("title")?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { args?.get("action")?.jsonPrimitive?.contentOrNull ?: "notes" })
             "manage_server" -> Triple("shell", "Local server", args?.get("name")?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { args?.get("action")?.jsonPrimitive?.contentOrNull ?: "server" })
             "browser_action" -> Triple("web", "Echoo Browser", args?.get("target")?.jsonPrimitive?.contentOrNull?.trim()?.take(60).orEmpty().ifBlank { args?.get("action")?.jsonPrimitive?.contentOrNull ?: "browser" })
+            "github_sync" -> Triple("web", "GitHub Sync", args?.get("repo")?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { args?.get("action")?.jsonPrimitive?.contentOrNull ?: "sync" })
+            "github_trigger_apk" -> Triple("shell", "GitHub Actions", args?.get("workflow")?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { args?.get("action")?.jsonPrimitive?.contentOrNull ?: "workflow" })
+            "schedule_task" -> Triple("env", "Scheduling task", args?.get("name")?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { "automation" })
+            "sync_checkpoint" -> Triple("env", "Checkpoint sync", args?.get("action")?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { "save" })
             else -> Triple("shell", "Running tool", name)
         }
     }
@@ -317,7 +370,8 @@ class AgentToolExecutor(
         projectName: String? = null,
         isGitHub: Boolean = false,
         approvalMode: String = "auto",
-        denyRules: List<String> = emptyList()
+        denyRules: List<String> = emptyList(),
+        computeConfig: ComputeConfig = RemoteMcpClient.loadConfig(appContext)
     ): AgentToolResult = withContext(Dispatchers.IO) {
         val started = System.currentTimeMillis()
         fun elapsed() = (System.currentTimeMillis() - started).coerceAtLeast(1L)
@@ -360,30 +414,68 @@ class AgentToolExecutor(
             }
         }
 
-        try {
-            when (name) {
-                "list_files" -> execListFiles(wsRoot, args, ::elapsed)
-                "read_file" -> execReadFile(wsRoot, args, ::elapsed)
-                "write_file" -> execWriteFile(wsRoot, args, ::elapsed)
-                "edit_file" -> execEditFile(wsRoot, args, ::elapsed)
-                "search_files" -> execSearchFiles(wsRoot, args, ::elapsed)
-                "run_shell" -> execShell(wsRoot, sessionId, args, ::elapsed)
-                "fetch_url" -> execFetchUrl(args, ::elapsed)
-                "get_environment_status" -> execEnvStatus(wsRoot, ::elapsed)
-                "request_permission" -> execRequestPermission(args, ::elapsed)
-                "present_file" -> execPresentFile(wsRoot, args, ::elapsed)
-                "open_preview" -> execOpenPreview(wsRoot, args, ::elapsed)
-                "update_echoo_setting" -> execUpdateSetting(args, ::elapsed)
-                "remember_memory" -> execRememberMemory(wsRoot, args, ::elapsed)
-                "manage_notes" -> execManageNotes(wsRoot, args, ::elapsed)
-                "manage_server" -> execManageServer(args, ::elapsed)
-                "browser_action" -> execBrowserAction(wsRoot, args, ::elapsed)
-                else -> AgentToolResult(false, "shell", "Unknown tool", name, "Unsupported tool: $name", elapsed())
+        val remoteRoutedTools = setOf("list_files", "read_file", "write_file", "edit_file", "search_files", "run_shell")
+        val result: AgentToolResult = try {
+            if (computeConfig.isRemote && computeConfig.mcpUrl.isNotBlank() && name in remoteRoutedTools) {
+                val (toolType, verb, target) = previewMeta(name, args)
+                val orgArgs = runCatching { JSONObject(args?.toString() ?: "{}") }.getOrElse { JSONObject() }
+                val res = RemoteMcpClient.executeRemoteTool(
+                    mcpUrl = computeConfig.mcpUrl,
+                    mcpToken = computeConfig.mcpToken,
+                    toolName = name,
+                    args = orgArgs,
+                    projectName = projectName.orEmpty(),
+                    repoUrl = computeConfig.githubRepo
+                )
+                AgentToolResult(
+                    ok = res.optBoolean("ok", false),
+                    toolType = toolType,
+                    verb = "[${computeConfig.otherLabel.ifBlank { "Oracle" }}] $verb",
+                    target = target,
+                    output = res.optString("output", res.optString("message")),
+                    durationMs = elapsed()
+                )
+            } else {
+                when (name) {
+                    "list_files" -> execListFiles(wsRoot, args, ::elapsed)
+                    "read_file" -> execReadFile(wsRoot, args, ::elapsed)
+                    "write_file" -> execWriteFile(wsRoot, args, ::elapsed)
+                    "edit_file" -> execEditFile(wsRoot, args, ::elapsed)
+                    "search_files" -> execSearchFiles(wsRoot, args, ::elapsed)
+                    "run_shell" -> execShell(wsRoot, sessionId, args, ::elapsed)
+                    "fetch_url" -> execFetchUrl(args, ::elapsed)
+                    "get_environment_status" -> execEnvStatus(wsRoot, ::elapsed)
+                    "request_permission" -> execRequestPermission(args, ::elapsed)
+                    "present_file" -> execPresentFile(wsRoot, args, ::elapsed)
+                    "open_preview" -> execOpenPreview(wsRoot, args, ::elapsed)
+                    "update_echoo_setting" -> execUpdateSetting(args, ::elapsed)
+                    "remember_memory" -> execRememberMemory(wsRoot, args, ::elapsed)
+                    "manage_notes" -> execManageNotes(wsRoot, args, ::elapsed)
+                    "manage_server" -> execManageServer(args, ::elapsed)
+                    "browser_action" -> execBrowserAction(wsRoot, args, ::elapsed)
+                    "github_sync" -> execGitHubSync(wsRoot, projectId, projectName, computeConfig, args, ::elapsed)
+                    "github_trigger_apk" -> execGitHubTriggerApk(computeConfig, args, ::elapsed)
+                    "schedule_task" -> execScheduleTask(projectId, projectName, computeConfig, args, ::elapsed)
+                    "sync_checkpoint" -> execSyncCheckpoint(computeConfig, args, ::elapsed)
+                    else -> AgentToolResult(false, "shell", "Unknown tool", name, "Unsupported tool: $name", elapsed())
+                }
             }
         } catch (e: Exception) {
             val (toolType, verb, target) = previewMeta(name, args)
             AgentToolResult(false, toolType, verb, target, e.message ?: "Tool execution failed", elapsed())
         }
+
+        EchooCheckpointManager.recordToolExecution(
+            context = appContext,
+            sessionId = sessionId,
+            computeMode = computeConfig.normalizedMode,
+            toolName = name,
+            target = result.target,
+            ok = result.ok,
+            summary = result.output.take(260),
+            durationMs = result.durationMs
+        )
+        return@withContext result
     }
 
     private fun execListFiles(wsRoot: File, args: JsonObject?, elapsed: () -> Long): AgentToolResult {
@@ -817,6 +909,186 @@ class AgentToolExecutor(
                 AgentToolResult(true, "web", "Evaluated JS", browser.currentUrl.take(60), out, elapsed())
             }
             else -> failResult("web", "Echoo Browser", action, "Invalid action '$action' (use open|read_page|eval_js)", elapsed())
+        }
+    }
+
+    private fun execGitHubSync(
+        wsRoot: File,
+        projectId: String?,
+        projectName: String?,
+        cfg: ComputeConfig,
+        args: JsonObject?,
+        elapsed: () -> Long
+    ): AgentToolResult {
+        val action = args?.get("action")?.jsonPrimitive?.contentOrNull?.trim()?.lowercase().orEmpty()
+        val repo = args?.get("repo")?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { cfg.githubRepo }
+        val branch = args?.get("branch")?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { cfg.githubBranch }
+        if (repo.isBlank() && action != "status") {
+            return failResult("web", "GitHub Sync", action, "Missing GitHub repo (configure in Compute Power or pass 'repo').", elapsed())
+        }
+        return when (action) {
+            "status" -> {
+                val info = JSONObject()
+                    .put("repo", repo)
+                    .put("branch", branch)
+                    .put("hasToken", cfg.githubToken.isNotBlank())
+                    .put("workspaceDir", wsRoot.absolutePath)
+                AgentToolResult(true, "web", "GitHub status", repo.ifBlank { "unconfigured" }, info.toString(2), elapsed())
+            }
+            "pull" -> {
+                val res = GitHubRepoSyncService.pullRepoToWorkspace(
+                    context = appContext,
+                    repoInput = repo,
+                    branchInput = branch,
+                    tokenInput = cfg.githubToken,
+                    projectId = projectId.orEmpty(),
+                    projectName = projectName.orEmpty()
+                )
+                val ok = res.optBoolean("ok", false)
+                val uiAction = if (ok) {
+                    JSONObject()
+                        .put("type", "github_synced")
+                        .put("projectId", projectId ?: "default")
+                        .put("repoUrl", res.optString("repoUrl"))
+                        .put("branch", res.optString("branch"))
+                        .put("workspacePath", res.optString("workspacePath"))
+                        .put("files", res.optJSONArray("files") ?: JSONArray())
+                } else null
+                val summary = if (ok) {
+                    res.optString("message") + "\nWorkspace: " + res.optString("workspacePath")
+                } else {
+                    res.optString("message")
+                }
+                AgentToolResult(ok, "web", "Pulled GitHub repo", repo, summary, elapsed(), uiAction = uiAction)
+            }
+            "push" -> {
+                val relPath = args?.get("path")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                val msg = args?.get("commit_message")?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { "Update via Echoo Agent" }
+                if (relPath.isBlank()) {
+                    return failResult("web", "GitHub Push", repo, "Pass 'path' (relative file path in repo/workspace) to commit & push.", elapsed())
+                }
+                val content = args?.get("content")?.jsonPrimitive?.contentOrNull
+                val fileObj = JSONObject().put("path", relPath)
+                if (content != null) fileObj.put("content", content)
+                val res = GitHubRepoSyncService.commitAndPushFiles(
+                    context = appContext,
+                    repoInput = repo,
+                    branchInput = branch,
+                    tokenInput = cfg.githubToken,
+                    commitMessage = msg,
+                    filesArray = JSONArray().put(fileObj),
+                    wsRoot = wsRoot
+                )
+                AgentToolResult(res.optBoolean("ok", false), "web", "Pushed to GitHub", "$repo:$relPath", res.toString(2), elapsed())
+            }
+            else -> failResult("web", "GitHub Sync", action, "Invalid action '$action' (use pull|push|status)", elapsed())
+        }
+    }
+
+    private fun execGitHubTriggerApk(
+        cfg: ComputeConfig,
+        args: JsonObject?,
+        elapsed: () -> Long
+    ): AgentToolResult {
+        val action = args?.get("action")?.jsonPrimitive?.contentOrNull?.trim()?.lowercase().orEmpty()
+        val repo = args?.get("repo")?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { cfg.githubRepo }
+        val workflow = args?.get("workflow")?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { cfg.githubWorkflow }
+        val branch = args?.get("branch")?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { cfg.githubBranch }
+        if (repo.isBlank()) {
+            return failResult("shell", "GitHub Actions", action, "Missing GitHub repository.", elapsed())
+        }
+        return when (action) {
+            "trigger" -> {
+                val res = GitHubRepoSyncService.triggerWorkflowDispatch(
+                    context = appContext,
+                    repoInput = repo,
+                    workflowInput = workflow,
+                    branchInput = branch,
+                    tokenInput = cfg.githubToken
+                )
+                AgentToolResult(res.optBoolean("ok", false), "shell", "Dispatched workflow", "$repo/$workflow", res.toString(2), elapsed())
+            }
+            "status", "download_apk" -> {
+                val runId = args?.get("run_id")?.jsonPrimitive?.contentOrNull?.trim()?.toLongOrNull() ?: 0L
+                val autoInstall = args?.get("auto_install")?.jsonPrimitive?.contentOrNull?.equals("true", true) == true
+                val res = GitHubRepoSyncService.fetchWorkflowStatusAndApk(
+                    context = appContext,
+                    repoInput = repo,
+                    tokenInput = cfg.githubToken,
+                    runIdInput = runId,
+                    autoInstall = autoInstall
+                )
+                val apkPath = res.optString("apkPath")
+                val uiAction = if (apkPath.isNotBlank() && File(apkPath).exists()) {
+                    buildFileCardAction(File(apkPath), "CI Built APK")
+                } else null
+                AgentToolResult(res.optBoolean("ok", false), "shell", "Checked CI / APK", repo, res.toString(2), elapsed(), uiAction = uiAction)
+            }
+            else -> failResult("shell", "GitHub Actions", action, "Invalid action '$action' (use trigger|status|download_apk)", elapsed())
+        }
+    }
+
+    private fun execScheduleTask(
+        projectId: String?,
+        projectName: String?,
+        cfg: ComputeConfig,
+        args: JsonObject?,
+        elapsed: () -> Long
+    ): AgentToolResult {
+        val name = args?.get("name")?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { "Scheduled Task" }
+        val prompt = args?.get("prompt")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        if (prompt.isBlank()) return failResult("env", "Schedule task", name, "Missing 'prompt'", elapsed())
+
+        val scheduleType = args?.get("schedule_type")?.jsonPrimitive?.contentOrNull?.trim()?.lowercase().orEmpty().ifBlank { "daily" }
+        val dailyTime = args?.get("daily_time")?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { "09:00" }
+        val intervalMinutes = args?.get("interval_minutes")?.jsonPrimitive?.intOrNull ?: 60
+        val delaySeconds = args?.get("delay_seconds")?.jsonPrimitive?.intOrNull ?: 30
+        val targetMode = args?.get("target_mode")?.jsonPrimitive?.contentOrNull?.trim()?.lowercase().orEmpty().ifBlank { cfg.normalizedMode }
+
+        val jobReq = JSONObject()
+            .put("name", name)
+            .put("prompt", prompt)
+            .put("scheduleType", scheduleType)
+            .put("dailyTime", dailyTime)
+            .put("intervalMinutes", intervalMinutes)
+            .put("delaySeconds", delaySeconds)
+            .put("targetMode", targetMode)
+            .put("projectId", projectId ?: "default")
+            .put("projectName", projectName ?: "Default")
+            .put("ntfyUrl", cfg.ntfyUrl)
+            .put("ntfyTopic", cfg.ntfyTopic)
+            .put("enabled", true)
+
+        val res = EchooBackgroundScheduler.scheduleJob(appContext, jobReq.toString())
+        val ok = res.optBoolean("ok", false)
+        val uiAction = if (ok) JSONObject().put("type", "scheduled_job_added").put("job", res.optJSONObject("job")) else null
+        return AgentToolResult(ok, "env", "Scheduled task", name, res.toString(2), elapsed(), uiAction = uiAction)
+    }
+
+    private fun execSyncCheckpoint(
+        cfg: ComputeConfig,
+        args: JsonObject?,
+        elapsed: () -> Long
+    ): AgentToolResult {
+        val action = args?.get("action")?.jsonPrimitive?.contentOrNull?.trim()?.lowercase().orEmpty().ifBlank { "save" }
+        val note = args?.get("note")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        return when (action) {
+            "load" -> {
+                val cp = EchooCheckpointManager.loadCheckpoint(appContext)
+                AgentToolResult(true, "env", "Loaded checkpoint", cp.optString("checkpointPath"), cp.toString(2), elapsed())
+            }
+            "pull_oracle" -> {
+                val res = RemoteMcpClient.fetchStateFromOracle(cfg.mcpUrl, cfg.mcpToken)
+                AgentToolResult(res.optBoolean("ok", false), "env", "Pulled Oracle state", cfg.mcpUrl.ifBlank { "oracle" }, res.toString(2), elapsed())
+            }
+            "push_oracle", "save" -> {
+                val payload = JSONObject()
+                if (note.isNotBlank()) payload.put("activeTask", note)
+                val syncRemote = action == "push_oracle" || (cfg.isRemote && cfg.mcpUrl.isNotBlank())
+                val res = EchooCheckpointManager.saveCheckpoint(appContext, payload.toString(), syncToOracle = syncRemote)
+                AgentToolResult(res.optBoolean("ok", false), "env", "Saved checkpoint", res.optString("checkpointPath"), res.toString(2), elapsed())
+            }
+            else -> failResult("env", "Checkpoint", action, "Invalid action '$action' (use save|load|push_oracle|pull_oracle)", elapsed())
         }
     }
 

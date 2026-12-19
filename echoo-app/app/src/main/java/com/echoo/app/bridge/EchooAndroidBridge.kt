@@ -25,9 +25,14 @@ import com.echoo.app.auth.AntigravityAuthStore
 import com.echoo.app.auth.GoogleOAuthManager
 import com.echoo.app.nativefeatures.AgentToolExecutor
 import com.echoo.app.nativefeatures.AndroidSystemHelper
+import com.echoo.app.nativefeatures.ComputeConfig
+import com.echoo.app.nativefeatures.EchooBackgroundScheduler
+import com.echoo.app.nativefeatures.EchooCheckpointManager
 import com.echoo.app.nativefeatures.EchooInAppBrowser
+import com.echoo.app.nativefeatures.GitHubRepoSyncService
 import com.echoo.app.nativefeatures.LocalShellRunner
 import com.echoo.app.nativefeatures.NativeVoiceController
+import com.echoo.app.nativefeatures.RemoteMcpClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -518,15 +523,23 @@ class EchooAndroidBridge(
             }
         }.joinToString(", ")
 
+        val cfg = RemoteMcpClient.loadConfig(appContext)
         return buildString {
             append("--- LIVE ECHOO ENVIRONMENT & PERMISSIONS ---\n")
+            append("Active Compute Mode: ").append(cfg.normalizedMode.uppercase())
+            if (cfg.isRemote) {
+                append(" (Oracle/MCP Server: ").append(cfg.mcpUrl.ifBlank { "unconfigured" }).append(")")
+            } else if (cfg.isGitHub) {
+                append(" (GitHub Actions: ").append(cfg.githubRepo.ifBlank { "repo unconfigured" }).append(" / ").append(cfg.githubWorkflow).append(")")
+            }
+            append('\n')
             append("Active workspace dir: ").append(wsRoot.absolutePath)
             append(if (perms.optBoolean("usingPublicFolder")) " (Public /sdcard/Echoo active)" else " (Fallback app storage; /sdcard/Echoo needs All-Files Storage permission)").append('\n')
             append("Permissions Checklist:\n")
             append("  - Storage (/sdcard/Echoo): ").append(if (perms.optBoolean("storage")) "GRANTED" else "MISSING (call request_permission('storage') if user wants /sdcard files)").append('\n')
             append("  - Install APKs: ").append(if (perms.optBoolean("installApk")) "GRANTED" else "MISSING (call request_permission('install_apk') before installing APKs)").append('\n')
             append("  - Microphone: ").append(if (perms.optBoolean("mic")) "GRANTED" else "MISSING").append('\n')
-            append("  - Notifications: ").append(if (perms.optBoolean("notifications")) "GRANTED" else "MISSING").append('\n')
+            append("  - Notifications: ").append(if (perms.optBoolean("notifications")) "GRANTED" else "MISSING (important for scheduled task alerts)").append('\n')
             append("  - Accessibility: ").append(if (perms.optBoolean("accessibility")) "ENABLED" else "DISABLED").append('\n')
             append("Agent Security Mode: ").append(approvalMode).append('\n')
             if (cliNames.isNotBlank()) {
@@ -566,6 +579,17 @@ class EchooAndroidBridge(
                     }
                 }
             }
+            val savedCfg = RemoteMcpClient.loadConfig(appContext)
+            val reqCompute = req.optJSONObject("compute")
+            val computeConfig = savedCfg.copy(
+                mode = req.optString("computeMode").ifBlank { reqCompute?.optString("mode").orEmpty().ifBlank { savedCfg.mode } },
+                mcpUrl = req.optString("mcpUrl").ifBlank { reqCompute?.optString("endpoint").orEmpty().ifBlank { savedCfg.mcpUrl } },
+                mcpToken = req.optString("mcpToken").ifBlank { savedCfg.mcpToken },
+                githubRepo = req.optString("githubRepo").ifBlank { reqCompute?.optString("repo").orEmpty().ifBlank { savedCfg.githubRepo } },
+                githubBranch = req.optString("githubBranch").ifBlank { reqCompute?.optString("branch").orEmpty().ifBlank { savedCfg.githubBranch } },
+                githubWorkflow = req.optString("githubWorkflow").ifBlank { reqCompute?.optString("workflow").orEmpty().ifBlank { savedCfg.githubWorkflow } },
+                githubToken = req.optString("githubToken").ifBlank { reqCompute?.optString("token").orEmpty().ifBlank { savedCfg.githubToken } }
+            )
             val contextLimit = req.optInt("contextLimit", 0)
             val envContext = req.optString("envContext").takeIf { it.isNotBlank() }
             val customApi = req.optJSONObject("customApi")
@@ -746,6 +770,20 @@ class EchooAndroidBridge(
                         }
                     }
                     emitStreamEvent(requestId, "done", data)
+                    runCatching {
+                        EchooCheckpointManager.saveCheckpoint(
+                            appContext,
+                            JSONObject()
+                                .put("lastSessionId", sessionId)
+                                .put("projectId", projectId ?: "default")
+                                .put("projectName", projectName ?: "Default")
+                                .put("computeMode", computeConfig.normalizedMode)
+                                .put("lastModelId", modelId)
+                                .put("lastResponseSnippet", outcome.assistantText.take(400))
+                                .toString(),
+                            syncToOracle = computeConfig.isRemote && computeConfig.mcpUrl.isNotBlank()
+                        )
+                    }
                     return@launch
                 }
 
@@ -765,7 +803,10 @@ class EchooAndroidBridge(
                     }
                     val fc = fcPart.functionCall ?: continue
                     val toolId = "${requestId}_t${turn}_${idx}"
-                    val (previewType, previewVerb, previewTarget) = toolExecutor.previewMeta(fc.name, fc.args)
+                    val (previewType, previewVerb0, previewTarget) = toolExecutor.previewMeta(fc.name, fc.args)
+                    val remoteRouted = computeConfig.isRemote && computeConfig.mcpUrl.isNotBlank() &&
+                        fc.name in setOf("list_files", "read_file", "write_file", "edit_file", "search_files", "run_shell")
+                    val previewVerb = if (remoteRouted) "[${computeConfig.otherLabel.ifBlank { "Oracle" }}] $previewVerb0" else previewVerb0
 
                     emitStreamEvent(
                         requestId,
@@ -787,7 +828,8 @@ class EchooAndroidBridge(
                         projectName = projectName,
                         isGitHub = isGitHub,
                         approvalMode = approvalMode,
-                        denyRules = denyRules
+                        denyRules = denyRules,
+                        computeConfig = computeConfig
                     )
                     val doneToolJson = JSONObject()
                         .put("id", toolId)
@@ -1368,6 +1410,237 @@ class EchooAndroidBridge(
     @JavascriptInterface
     fun setVaultEnvJson(envJson: String) {
         shellRunner.setVaultEnvJson(envJson)
+    }
+
+    // ---------------- Compute Mode, Oracle MCP, GitHub Sync/CI, WorkManager Scheduler & Checkpoints ----------------
+
+    private fun emitAsyncResult(callbackId: String, payload: JSONObject) {
+        emitToJs(
+            "onNativeAsyncResult",
+            JSONObject()
+                .put("id", callbackId)
+                .put("result", payload)
+                .toString()
+        )
+    }
+
+    @JavascriptInterface
+    fun saveComputeConfigJson(configJson: String): String {
+        val merged = RemoteMcpClient.saveConfig(appContext, configJson)
+        return RemoteMcpClient.toJson(merged).put("ok", true).toString()
+    }
+
+    @JavascriptInterface
+    fun getComputeConfigJson(): String {
+        return RemoteMcpClient.toJson(RemoteMcpClient.loadConfig(appContext)).toString()
+    }
+
+    @JavascriptInterface
+    fun testRemoteMcpAsync(callbackId: String, mcpUrl: String, mcpToken: String) {
+        scope.launch {
+            val saved = RemoteMcpClient.loadConfig(appContext)
+            val url = mcpUrl.trim().ifBlank { saved.mcpUrl }
+            val tok = mcpToken.trim().ifBlank { saved.mcpToken }
+            val res = RemoteMcpClient.testConnection(url, tok)
+            emitAsyncResult(callbackId, res)
+        }
+    }
+
+    @JavascriptInterface
+    fun bindProjectWorkspace(projectId: String, projectName: String, isGitHub: Boolean): String {
+        val ws = AndroidSystemHelper.resolveWorkspaceDir(
+            appContext,
+            projectId.takeIf { it.isNotBlank() },
+            projectName.takeIf { it.isNotBlank() },
+            isGitHub
+        )
+        shellRunner.setWorkingDir("1", ws.absolutePath)
+        val diskFiles = JSONArray()
+        var count = 0
+        runCatching {
+            val baseLen = ws.canonicalPath.length
+            ws.walkTopDown()
+                .maxDepth(4)
+                .onEnter { dir -> dir.name !in setOf(".git", ".echoo", "node_modules", "build", ".gradle") }
+                .filter { it.isFile }
+                .take(120)
+                .forEach { f ->
+                    count++
+                    val rel = f.canonicalPath.substring(baseLen).trimStart(File.separatorChar).replace(File.separatorChar, '/')
+                    if (rel.isNotBlank()) {
+                        diskFiles.put(
+                            JSONObject()
+                                .put("name", rel)
+                                .put("path", f.absolutePath)
+                                .put("size", f.length())
+                        )
+                    }
+                }
+        }
+        return JSONObject()
+            .put("ok", true)
+            .put("projectId", projectId.ifBlank { "default" })
+            .put("projectName", projectName.ifBlank { "Default" })
+            .put("workspacePath", ws.absolutePath)
+            .put("fileCount", count)
+            .put("files", diskFiles)
+            .toString()
+    }
+
+    @JavascriptInterface
+    fun githubPullRepoAsync(
+        callbackId: String,
+        repo: String,
+        branch: String,
+        token: String,
+        projectId: String,
+        projectName: String
+    ) {
+        scope.launch {
+            val res = GitHubRepoSyncService.pullRepoToWorkspace(
+                context = appContext,
+                repoInput = repo,
+                branchInput = branch,
+                tokenInput = token,
+                projectId = projectId,
+                projectName = projectName
+            )
+            emitAsyncResult(callbackId, res)
+        }
+    }
+
+    @JavascriptInterface
+    fun githubPushFilesAsync(
+        callbackId: String,
+        repo: String,
+        branch: String,
+        token: String,
+        commitMsg: String,
+        filesJson: String,
+        projectId: String,
+        projectName: String
+    ) {
+        scope.launch {
+            val wsRoot = AndroidSystemHelper.resolveWorkspaceDir(
+                appContext,
+                projectId.takeIf { it.isNotBlank() },
+                projectName.takeIf { it.isNotBlank() },
+                isGitHub = true
+            )
+            val filesArr = runCatching { JSONArray(filesJson) }.getOrElse { JSONArray() }
+            val res = GitHubRepoSyncService.commitAndPushFiles(
+                context = appContext,
+                repoInput = repo,
+                branchInput = branch,
+                tokenInput = token,
+                commitMessage = commitMsg,
+                filesArray = filesArr,
+                wsRoot = wsRoot
+            )
+            emitAsyncResult(callbackId, res)
+        }
+    }
+
+    @JavascriptInterface
+    fun githubTriggerBuildAsync(
+        callbackId: String,
+        repo: String,
+        workflow: String,
+        branch: String,
+        token: String
+    ) {
+        scope.launch {
+            val res = GitHubRepoSyncService.triggerWorkflowDispatch(
+                context = appContext,
+                repoInput = repo,
+                workflowInput = workflow,
+                branchInput = branch,
+                tokenInput = token
+            )
+            emitAsyncResult(callbackId, res)
+        }
+    }
+
+    @JavascriptInterface
+    fun githubFetchApkAsync(
+        callbackId: String,
+        repo: String,
+        token: String,
+        runIdStr: String,
+        autoInstall: Boolean
+    ) {
+        scope.launch {
+            val runId = runIdStr.trim().toLongOrNull() ?: 0L
+            val res = GitHubRepoSyncService.fetchWorkflowStatusAndApk(
+                context = appContext,
+                repoInput = repo,
+                tokenInput = token,
+                runIdInput = runId,
+                autoInstall = autoInstall
+            )
+            emitAsyncResult(callbackId, res)
+        }
+    }
+
+    @JavascriptInterface
+    fun scheduleBackgroundJobJson(jobJson: String): String =
+        EchooBackgroundScheduler.scheduleJob(appContext, jobJson).toString()
+
+    @JavascriptInterface
+    fun listScheduledJobsJson(): String =
+        EchooBackgroundScheduler.listJobsJson(appContext)
+
+    @JavascriptInterface
+    fun clearMissedNotifFlag() {
+        EchooBackgroundScheduler.clearMissedNotifFlag(appContext)
+    }
+
+    @JavascriptInterface
+    fun runScheduledJobNowAsync(callbackId: String, jobId: String) {
+        scope.launch {
+            val res = EchooBackgroundScheduler.runJobById(appContext, jobId)
+            emitAsyncResult(callbackId, res)
+        }
+    }
+
+    @JavascriptInterface
+    fun cancelScheduledJob(jobId: String): String =
+        EchooBackgroundScheduler.cancelJob(appContext, jobId).toString()
+
+    @JavascriptInterface
+    fun testNtfyNotificationAsync(callbackId: String, ntfyUrl: String, topic: String) {
+        scope.launch {
+            val saved = RemoteMcpClient.loadConfig(appContext)
+            val res = EchooBackgroundScheduler.sendNtfyNotification(
+                ntfyUrl = ntfyUrl.ifBlank { saved.ntfyUrl },
+                topic = topic.ifBlank { saved.ntfyTopic },
+                title = "Echoo Push Alert Test",
+                body = "ntfy push channel connected cleanly."
+            )
+            emitAsyncResult(callbackId, res)
+        }
+    }
+
+    @JavascriptInterface
+    fun saveStateCheckpointJson(snapshotJson: String, syncToOracle: Boolean): String =
+        EchooCheckpointManager.saveCheckpoint(appContext, snapshotJson, syncToOracle).toString()
+
+    @JavascriptInterface
+    fun loadStateCheckpointJson(): String =
+        EchooCheckpointManager.loadCheckpoint(appContext).toString()
+
+    @JavascriptInterface
+    fun syncStateToOracleAsync(callbackId: String, mode: String, snapshotJson: String) {
+        scope.launch {
+            val cfg = RemoteMcpClient.loadConfig(appContext)
+            val res = if (mode.equals("pull", true)) {
+                RemoteMcpClient.fetchStateFromOracle(cfg.mcpUrl, cfg.mcpToken)
+            } else {
+                val saveRes = EchooCheckpointManager.saveCheckpoint(appContext, snapshotJson.ifBlank { "{}" }, syncToOracle = true)
+                saveRes
+            }
+            emitAsyncResult(callbackId, res)
+        }
     }
 
     fun onHostResume() {
